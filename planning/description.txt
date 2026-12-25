@@ -1,7 +1,5 @@
-MRIDU-AUCTION APPLICATION
+AURABID APPLICATION
 =========================
-Author: Maruf Ahmed
-Email: maruf.ahmed@live.se
 
 BACKEND: JAVA, SPRING BOOT
 http://localhost:9000
@@ -11,7 +9,7 @@ http://localhost:3000
 
 
 TRELLO
-https://trello.com/b/80tC6wuM/anbud
+https://trello.com/b/80tC6wuM/aurabid
 
 WIREFRAME
 https://xd.adobe.com/view/57ebe4f1-8f2e-47bb-ba9e-43e621326777-02b8/
