@@ -1,28 +1,24 @@
-import React, {useContext} from 'react'
-import { UserContext } from '../../contexts/UserContextProvider'
-import { Route, Redirect } from 'react-router-dom'
+import React, { useContext } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { UserContext } from '../../contexts/UserContextProvider';
 
-const ProtectedRoute = ({ component: Component, ...rest }) => {
-  const { user } = useContext(UserContext);
-  
-  return (
-    <Route {...rest} render={
-      props => {
-        if (user) {
-          return <Component {...rest} {...props} />
-        } else {
-          return <Redirect to={
-            {
-              pathname: '/user-login',
-              state: {
-                from: props.location
-              }
-            }
-          } />
-        }
-      }
-    } />
-  )
-}
+const ProtectedRoute = ({ children }) => {
+  const { user, loading } = useContext(UserContext);
+  const location = useLocation();
 
-export default ProtectedRoute
+  if (loading) {
+    return (
+      <div className="container py-5 text-center" style={{ color: '#A3B3CE' }}>
+        Checking session...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Navigate to="/user-login" state={{ from: location }} replace />;
+  }
+
+  return children;
+};
+
+export default ProtectedRoute;

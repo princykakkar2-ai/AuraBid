@@ -17,7 +17,7 @@ const INITIAL_TICKER = [
   { id: 't3', type: 'LIVE', text: 'ON THE BLOCK: RISHABH PANT (WK · INDIA) · BASE PRICE ₹2.00 CR' }
 ];
 
-const AuctionContextProvider = (props) => {
+const AuctionContextProvider = ({ children }) => {
   const [teams, setTeams] = useState(() => getInitialTeams());
   const [players, setPlayers] = useState(() => getInitialPlayers());
   const [currentPlayerId, setCurrentPlayerId] = useState(1);
@@ -30,11 +30,13 @@ const AuctionContextProvider = (props) => {
   const [secondsLeft, setSecondsLeft] = useState(ANTI_SNIPE_SECONDS);
   const [timerRunning, setTimerRunning] = useState(false);
 
-  // Refs for safe access inside timer interval callbacks
+  // Refs for safe access inside timer interval callbacks and StrictMode double-invocations
   const playersRef = useRef(players);
   const teamsRef = useRef(teams);
   const bidsRef = useRef(bids);
   const currentPlayerIdRef = useRef(currentPlayerId);
+  const finalizedPlayerIdsRef = useRef(new Set());
+  const nextIdRef = useRef(1);
 
   useEffect(() => { playersRef.current = players; }, [players]);
   useEffect(() => { teamsRef.current = teams; }, [teams]);
@@ -87,16 +89,24 @@ const AuctionContextProvider = (props) => {
   }, [currentPlayer, currentLeadingBid, secondsLeft, timerRunning]);
 
   const pushTicker = useCallback((text, type = 'BID') => {
-    setTicker((prev) => [{ id: `${Date.now()}-${Math.random()}`, type, text }, ...prev].slice(0, 12));
+    const id = `tk-${nextIdRef.current++}`;
+    setTicker((prev) => [{ id, type, text }, ...prev].slice(0, 12));
   }, []);
 
   // Validation helper — single source of truth for purse, squad size, overseas slots
   const canTeamBid = useCallback((team, nextBidAmount, player) => {
     if (!team) return { allowed: false, reason: 'Select a franchise' };
     if (!player) return { allowed: false, reason: 'No active player' };
-    if (player.status !== 'LIVE') return { allowed: false, reason: player.status === 'SOLD' ? 'Player already sold' : player.status === 'UNSOLD' ? 'Player went unsold' : 'Put player on stage first' };
+    if (player.status !== 'LIVE') {
+      return {
+        allowed: false,
+        reason: player.status === 'SOLD' ? 'Player already sold' : player.status === 'UNSOLD' ? 'Player went unsold' : 'Put player on stage first'
+      };
+    }
 
-    const leading = bids.filter((b) => b.playerId === player.id).reduce((max, b) => (!max || b.amount > max.amount ? b : max), null);
+    const leading = bidsRef.current
+      .filter((b) => b.playerId === player.id)
+      .reduce((max, b) => (!max || b.amount > max.amount ? b : max), null);
     if (leading && leading.teamId === team.id) {
       return { allowed: false, reason: `${team.shortName} already leads` };
     }
@@ -110,13 +120,17 @@ const AuctionContextProvider = (props) => {
       return { allowed: false, reason: `Insufficient purse (${formatINRShort(team.purse)} left)` };
     }
     return { allowed: true, reason: '' };
-  }, [bids]);
+  }, []);
 
-  // Finalize gavel hammer (SOLD or UNSOLD)
+  // Finalize gavel hammer (SOLD or UNSOLD) — idempotent under React 19 StrictMode
   const finalizeCurrentPlayer = useCallback(() => {
     const pId = currentPlayerIdRef.current;
+    if (finalizedPlayerIdsRef.current.has(pId)) return;
+
     const player = playersRef.current.find((p) => p.id === pId);
     if (!player || player.status !== 'LIVE') return;
+
+    finalizedPlayerIdsRef.current.add(pId);
 
     const pBids = bidsRef.current.filter((b) => b.playerId === pId);
     const highest = pBids.length
@@ -173,10 +187,10 @@ const AuctionContextProvider = (props) => {
 
   // Countdown tick loop (anti-snipe 10s ring)
   useEffect(() => {
-    if (!timerRunning) return;
+    if (!timerRunning) return undefined;
     if (secondsLeft <= 0) {
       finalizeCurrentPlayer();
-      return;
+      return undefined;
     }
     const id = setTimeout(() => {
       setSecondsLeft((prev) => Math.max(0, prev - 1));
@@ -196,7 +210,7 @@ const AuctionContextProvider = (props) => {
     if (!check.allowed) return false;
 
     const bidRecord = {
-      id: Date.now() + Math.floor(Math.random() * 1000),
+      id: `bid-${nextIdRef.current++}`,
       playerId: player.id,
       teamId: team.id,
       teamName: team.name,
@@ -206,6 +220,7 @@ const AuctionContextProvider = (props) => {
       createdAt: Date.now()
     };
 
+    bidsRef.current = [...bidsRef.current, bidRecord];
     setBids((prev) => [...prev, bidRecord]);
     if (player.id === currentPlayerIdRef.current) {
       setSecondsLeft(ANTI_SNIPE_SECONDS);
@@ -234,6 +249,10 @@ const AuctionContextProvider = (props) => {
     const target = playersRef.current.find((p) => p.id === playerId);
     if (!target) return;
 
+    if (target.status !== 'SOLD') {
+      finalizedPlayerIdsRef.current.delete(playerId);
+    }
+
     setPlayers((prev) =>
       prev.map((p) => {
         if (p.id === playerId) {
@@ -249,6 +268,7 @@ const AuctionContextProvider = (props) => {
       })
     );
 
+    currentPlayerIdRef.current = playerId;
     setCurrentPlayerId(playerId);
     setSecondsLeft(ANTI_SNIPE_SECONDS);
     setTimerRunning(false);
@@ -309,14 +329,23 @@ const AuctionContextProvider = (props) => {
       soldToTeamId: null
     };
 
+    playersRef.current = [...playersRef.current, newPlayer];
     setPlayers((prev) => [...prev, newPlayer]);
     pushTicker(`REGISTERED: ${newPlayer.name.toUpperCase()} (${newPlayer.role.toUpperCase()}) · BASE ${formatINRShort(newPlayer.basePrice)}`, 'INFO');
     return newPlayer;
   }, [pushTicker]);
 
   const resetAuction = useCallback(() => {
-    setTeams(getInitialTeams());
-    setPlayers(getInitialPlayers());
+    const initialTeams = getInitialTeams();
+    const initialPlayers = getInitialPlayers();
+    finalizedPlayerIdsRef.current.clear();
+    teamsRef.current = initialTeams;
+    playersRef.current = initialPlayers;
+    bidsRef.current = [];
+    currentPlayerIdRef.current = 1;
+
+    setTeams(initialTeams);
+    setPlayers(initialPlayers);
     setBids([]);
     setCurrentPlayerId(1);
     setSecondsLeft(ANTI_SNIPE_SECONDS);
@@ -336,8 +365,7 @@ const AuctionContextProvider = (props) => {
     );
   }, [players, searchQuery]);
 
-  // Aliases kept so any legacy consumer stays compatible
-  const values = {
+  const values = useMemo(() => ({
     teams,
     activeTeamId,
     setActiveTeamId,
@@ -372,12 +400,39 @@ const AuctionContextProvider = (props) => {
     fetchOneAuctionItem: selectPlayerForStage,
     searchAuctionItems: setSearchQuery,
     isDemoMode: true
-  };
+  }), [
+    teams,
+    activeTeamId,
+    activeTeam,
+    players,
+    filteredPlayers,
+    currentPlayer,
+    currentPlayerId,
+    currentLeadingBid,
+    bids,
+    ticker,
+    searchQuery,
+    secondsLeft,
+    timerRunning,
+    gavelStage,
+    getPlayerBids,
+    getLeadingBid,
+    getTeamById,
+    canTeamBid,
+    placeBid,
+    placeQuickBid,
+    finalizeCurrentPlayer,
+    selectPlayerForStage,
+    nextPlayerOnStage,
+    toggleTimer,
+    addPlayer,
+    resetAuction
+  ]);
 
   return (
-    <AuctionContext.Provider value={values}>
-      {props.children}
-    </AuctionContext.Provider>
+    <AuctionContext value={values}>
+      {children}
+    </AuctionContext>
   );
 };
 

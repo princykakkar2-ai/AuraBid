@@ -43,7 +43,6 @@ const CenterStage = () => {
   const recentBids = getPlayerBids(currentPlayer.id).slice(0, 4);
   const gavel = GAVEL_META[gavelStage] || GAVEL_META.OPEN;
 
-  // SVG countdown ring geometry (10s anti-snipe ring)
   const radius = 40;
   const circumference = 2 * Math.PI * radius;
   const progress = Math.max(0, Math.min(1, secondsLeft / ANTI_SNIPE_SECONDS));
@@ -60,7 +59,6 @@ const CenterStage = () => {
 
   return (
     <div className="ipl-stage-card p-3 p-md-4 h-100">
-      {/* Top Broadcast Strip */}
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div className="d-flex align-items-center gap-2 flex-wrap">
           <span className={`ipl-gavel-pill ${gavel.cls}`}>
@@ -97,7 +95,6 @@ const CenterStage = () => {
       </div>
 
       <Row className="g-4 align-items-center">
-        {/* Player Spotlight Artwork */}
         <Col md="5">
           <div className="ipl-stage-img-wrap">
             <img
@@ -108,7 +105,6 @@ const CenterStage = () => {
           </div>
         </Col>
 
-        {/* Player Info, Live Bid & Anti-Snipe Ring */}
         <Col md="7">
           <div className="d-flex flex-wrap align-items-center gap-2 mb-2">
             <span className="ipl-badge-role">{currentPlayer.role}</span>
@@ -136,7 +132,6 @@ const CenterStage = () => {
             {currentPlayer.description}
           </p>
 
-          {/* Key T20 Stats */}
           <Row className="g-2 mb-3">
             <Col xs="4">
               <div className="ipl-stat-box">
@@ -162,7 +157,6 @@ const CenterStage = () => {
             </Col>
           </Row>
 
-          {/* Bid Display + Anti-Snipe Ring */}
           <div
             className="p-3 rounded-3 d-flex justify-content-between align-items-center gap-3 flex-wrap"
             style={{
@@ -185,7 +179,6 @@ const CenterStage = () => {
                 {formatINRShort(displayAmount)}
               </div>
 
-              {/* Leading Franchise Badge */}
               <div className="mt-2">
                 {displayTeam ? (
                   <div className="d-inline-flex align-items-center gap-2">
@@ -214,17 +207,9 @@ const CenterStage = () => {
               </div>
             </div>
 
-            {/* 10s Anti-Snipe Countdown Ring */}
             <div className={`ipl-ring-wrap ${isUrgent ? 'is-urgent' : ''}`}>
               <svg className="ipl-ring-svg" viewBox="0 0 96 96">
-                <circle
-                  cx="48"
-                  cy="48"
-                  r={radius}
-                  fill="none"
-                  stroke="#1E293B"
-                  strokeWidth="7"
-                />
+                <circle cx="48" cy="48" r={radius} fill="none" stroke="#1E293B" strokeWidth="7" />
                 <circle
                   cx="48"
                   cy="48"
@@ -249,7 +234,6 @@ const CenterStage = () => {
             </div>
           </div>
 
-          {/* Mini Recent Bid History */}
           <div className="mt-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div className="d-flex align-items-center gap-2 flex-wrap">
               {recentBids.length > 0 ? (
@@ -275,7 +259,7 @@ const CenterStage = () => {
               )}
             </div>
             <Link
-              to={`/${encodeURIComponent(currentPlayer.name)}`}
+              to={`/demo/ipl/player/${encodeURIComponent(currentPlayer.name)}`}
               className="ipl-display fw-bold"
               style={{ color: '#38BDF8', textDecoration: 'none', fontSize: '0.88rem', letterSpacing: '0.07em' }}
             >

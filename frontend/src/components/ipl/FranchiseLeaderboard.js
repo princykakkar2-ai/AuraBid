@@ -69,12 +69,7 @@ const FranchiseLeaderboard = () => {
                       {isLeading && (
                         <span
                           className="ipl-display px-1 rounded"
-                          style={{
-                            fontSize: '0.66rem',
-                            fontWeight: 800,
-                            background: '#10B981',
-                            color: '#0A1128'
-                          }}
+                          style={{ fontSize: '0.66rem', fontWeight: 800, background: '#10B981', color: '#0A1128' }}
                         >
                           LEADING
                         </span>

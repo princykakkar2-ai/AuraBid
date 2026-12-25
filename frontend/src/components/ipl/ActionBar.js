@@ -26,7 +26,6 @@ const ActionBar = () => {
   const baseBidCheck = canTeamBid(activeTeam, currentPlayer.basePrice, currentPlayer);
   const overseasLeft = MAX_OVERSEAS_SLOTS - activeTeam.overseasCount;
 
-  // Find a concise status hint if any increment is disabled
   const primaryCheck = hasBids
     ? canTeamBid(activeTeam, currentLeadingBid.amount + QUICK_BID_INCREMENTS[0].value, currentPlayer)
     : baseBidCheck;
@@ -35,7 +34,6 @@ const ActionBar = () => {
     <div className="ipl-action-bar">
       <Container className="px-3">
         <div className="d-flex flex-column flex-xl-row justify-content-between align-items-xl-center gap-2">
-          {/* Active Franchise Selector */}
           <div className="d-flex align-items-center flex-wrap gap-2">
             <span className="ipl-stat-label mb-0 me-1" style={{ color: '#FFD700' }}>
               Bidding As
@@ -68,7 +66,6 @@ const ActionBar = () => {
             </span>
           </div>
 
-          {/* Quick-Bid Increment Controls */}
           <div className="d-flex align-items-center flex-wrap gap-2">
             {!primaryCheck.allowed && (
               <span

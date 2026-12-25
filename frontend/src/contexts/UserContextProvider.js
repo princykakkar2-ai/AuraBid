@@ -1,94 +1,122 @@
-import React, { createContext, useState, useEffect, useCallback } from 'react';
-import { DEMO_CREDENTIALS, DEMO_USER } from '../data/iplData';
+import React, { createContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 export const UserContext = createContext();
 
-const UserContextProvider = (props) => {
+const UserContextProvider = ({ children }) => {
   const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const persistUser = useCallback((nextUser) => {
-    setUser(nextUser);
-    if (nextUser) {
-      localStorage.setItem('user', JSON.stringify(nextUser));
-    } else {
-      localStorage.removeItem('user');
+  const fetchUser = useCallback(async (signal) => {
+    try {
+      const response = await fetch('/auth/user', {
+        credentials: 'include',
+        signal
+      });
+      if (!response.ok) {
+        setUser(null);
+        return null;
+      }
+      const text = await response.text();
+      if (!text) {
+        setUser(null);
+        return null;
+      }
+      const data = JSON.parse(text);
+      if (data && data.id) {
+        setUser(data);
+        return data;
+      }
+      setUser(null);
+      return null;
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        return null;
+      }
+      setUser(null);
+      return null;
+    } finally {
+      if (!signal || !signal.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
-  const fetchUser = useCallback(async () => {
-    try {
-      const raw = localStorage.getItem('user');
-      if (raw && raw !== 'null') {
-        const parsed = JSON.parse(raw);
-        setUser(parsed);
-        return parsed;
-      }
-    } catch {
-      localStorage.removeItem('user');
+  const signIn = useCallback(async (email, password) => {
+    const body = new URLSearchParams({
+      username: (email || '').trim(),
+      password: password || ''
+    });
+
+    const response = await fetch('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      credentials: 'include',
+      body
+    });
+
+    if (!response.ok) {
+      throw new Error('Invalid email or password.');
     }
-    return null;
+
+    const current = await fetchUser();
+    if (!current) {
+      throw new Error('Invalid email or password.');
+    }
+    return current;
+  }, [fetchUser]);
+
+  const signUp = useCallback(async ({ name, email, password, pictureUrl = '' }) => {
+    const response = await fetch('/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        name: name.trim(),
+        email: email.trim(),
+        password,
+        pictureUrl
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error('Registration failed. Please check your details and backend connection.');
+    }
+
+    return response.json();
   }, []);
 
-  const demoSignIn = useCallback((email, password) => {
-    const normalizedEmail = (email || '').trim().toLowerCase();
-    if (
-      normalizedEmail === DEMO_CREDENTIALS.email &&
-      password === DEMO_CREDENTIALS.password
-    ) {
-      persistUser(DEMO_USER);
-      return DEMO_USER;
-    }
-
+  const signOut = useCallback(async () => {
     try {
-      const savedDemo = JSON.parse(localStorage.getItem('ca_demo_account') || 'null');
-      if (savedDemo && savedDemo.email.toLowerCase() === normalizedEmail && savedDemo.password === password) {
-        const publicUser = {
-          id: savedDemo.id,
-          name: savedDemo.name,
-          email: savedDemo.email,
-          teamId: savedDemo.teamId || 'MI',
-          pictureUrl: ''
-        };
-        persistUser(publicUser);
-        return publicUser;
-      }
+      await fetch('/logout', {
+        method: 'POST',
+        credentials: 'include'
+      });
     } catch {
-      // Ignore corrupt localStorage entries.
+      // Clear local session state even if the backend is offline.
     }
-
-    return null;
-  }, [persistUser]);
-
-  const demoSignUp = useCallback(({ name, email, password, teamId }) => {
-    const account = {
-      id: teamId || 'MI',
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      password,
-      teamId: teamId || 'MI',
-      pictureUrl: ''
-    };
-    localStorage.setItem('ca_demo_account', JSON.stringify(account));
-    return account;
+    setUser(null);
   }, []);
 
   useEffect(() => {
-    fetchUser();
+    const controller = new AbortController();
+    fetchUser(controller.signal);
+    return () => controller.abort();
   }, [fetchUser]);
 
-  const values = {
+  const values = useMemo(() => ({
     user,
     setUser,
-    persistUser,
+    loading,
     fetchUser,
-    demoSignIn,
-    demoSignUp
-  };
+    signIn,
+    signUp,
+    signOut
+  }), [user, loading, fetchUser, signIn, signUp, signOut]);
 
   return (
-    <UserContext.Provider value={values}>
-      {props.children}
-    </UserContext.Provider>
+    <UserContext value={values}>
+      {children}
+    </UserContext>
   );
 };
 

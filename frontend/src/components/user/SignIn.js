@@ -1,34 +1,30 @@
 import React, { useContext, useState } from 'react';
-import { useHistory, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Container, Row, Col } from 'reactstrap';
 import { UserContext } from '../../contexts/UserContextProvider';
-import { AuctionContext } from '../../contexts/AuctionContextProvider';
-import { DEMO_CREDENTIALS } from '../../data/iplData';
 
 const SignIn = () => {
-  const { demoSignIn } = useContext(UserContext);
-  const { setActiveTeamId } = useContext(AuctionContext);
+  const { signIn } = useContext(UserContext);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
-  const history = useHistory();
+  const [submitting, setSubmitting] = useState(false);
 
-  const fillDemo = () => {
-    setEmail(DEMO_CREDENTIALS.email);
-    setPassword(DEMO_CREDENTIALS.password);
-    setMessage('');
-  };
+  const navigate = useNavigate();
+  const location = useLocation();
+  const redirectTo = location.state?.from?.pathname || '/';
 
-  const signInUser = (e) => {
+  const signInUser = async (e) => {
     e.preventDefault();
-    const loggedIn = demoSignIn(email, password);
-    if (loggedIn) {
-      if (loggedIn.teamId) {
-        setActiveTeamId(loggedIn.teamId);
-      }
-      history.push('/');
-    } else {
-      setMessage(`Invalid credentials. Demo login: ${DEMO_CREDENTIALS.email} / ${DEMO_CREDENTIALS.password}`);
+    setMessage('');
+    setSubmitting(true);
+    try {
+      await signIn(email, password);
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setMessage(err.message || 'Sign in failed. Check your credentials and backend connection.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -37,10 +33,10 @@ const SignIn = () => {
       <Row className="justify-content-center">
         <Col lg="5" md="7" sm="10">
           <div className="ipl-stage-card p-4 p-md-5">
-            <span className="ipl-badge-role mb-2">Franchise Owner Access</span>
+            <span className="ipl-badge-role mb-2">Aurabid Account</span>
             <h1 className="ipl-player-name" style={{ fontSize: '2.2rem' }}>Sign In</h1>
             <p className="mt-1 mb-0" style={{ color: '#A3B3CE', fontSize: '0.88rem' }}>
-              Enter your franchise credentials to manage bids inside Code Aura IPL Mega Auction.
+              Sign in to create auctions and place live bids persisted in PostgreSQL.
             </p>
             <hr className="ipl-divider my-4" />
 
@@ -50,7 +46,7 @@ const SignIn = () => {
                 <input
                   type="email"
                   className="form-control ipl-input"
-                  placeholder="demo@codeaura.io"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -67,34 +63,20 @@ const SignIn = () => {
                   required
                 />
               </div>
-              <button type="submit" className="ipl-btn-gold w-100">
-                Enter War Room
+              <button type="submit" className="ipl-btn-gold w-100" disabled={submitting}>
+                {submitting ? 'Signing In...' : 'Sign In'}
               </button>
               {message && <p className="ipl-alert-error mt-3 mb-0">{message}</p>}
             </form>
 
-            <div
-              className="mt-4 p-3 rounded"
-              style={{ background: '#060B1A', border: '1px solid rgba(255, 215, 0, 0.35)' }}
-            >
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <span className="ipl-display fw-bold" style={{ color: '#FFD700', fontSize: '0.85rem', letterSpacing: '0.08em' }}>
-                  Demo Sign-In ID
-                </span>
-                <button type="button" onClick={fillDemo} className="ipl-btn-ghost" style={{ padding: '0.2rem 0.65rem', fontSize: '0.75rem' }}>
-                  Auto-fill
-                </button>
-              </div>
-              <div style={{ color: '#A3B3CE', fontSize: '0.82rem', lineHeight: 1.6 }}>
-                <div>Email: <code style={{ color: '#F8FAFC' }}>{DEMO_CREDENTIALS.email}</code></div>
-                <div>Password: <code style={{ color: '#F8FAFC' }}>{DEMO_CREDENTIALS.password}</code></div>
-              </div>
-            </div>
-
             <p className="text-center mt-4 mb-0" style={{ color: '#A3B3CE', fontSize: '0.85rem' }}>
-              New franchise owner?{' '}
+              New to Aurabid?{' '}
               <Link to="/user-register" style={{ color: '#FFD700', textDecoration: 'none', fontWeight: 600 }}>
                 Create account
+              </Link>
+              {' · '}
+              <Link to="/demo/ipl" style={{ color: '#38BDF8', textDecoration: 'none', fontWeight: 600 }}>
+                Try IPL Demo
               </Link>
             </p>
           </div>

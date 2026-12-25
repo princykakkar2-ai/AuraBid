@@ -1,39 +1,54 @@
 import React, { useState, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Container, Row, Col } from 'reactstrap';
-import { AuctionContext } from '../../contexts/AuctionContextProvider';
-import { ROLES } from '../../data/iplData';
+import { UserContext } from '../../contexts/UserContextProvider';
 
-const CreateAd = (props) => {
-  const { addPlayer, selectPlayerForStage } = useContext(AuctionContext);
+const CreateAd = () => {
+  const { user } = useContext(UserContext);
+  const navigate = useNavigate();
 
-  const [name, setName] = useState('');
-  const [country, setCountry] = useState('India');
-  const [role, setRole] = useState('Batter');
-  const [basePrice, setBasePrice] = useState('100');
-  const [matches, setMatches] = useState('45');
-  const [strikeRate, setStrikeRate] = useState('142.5');
-  const [economy, setEconomy] = useState('');
-  const [jersey, setJersey] = useState('');
+  const [itemName, setItemName] = useState('');
   const [description, setDescription] = useState('');
-  const [sendToStage, setSendToStage] = useState(true);
+  const [itemImage, setItemImage] = useState('');
+  const [initialPrice, setInitialPrice] = useState('');
+  const [stopDate, setStopDate] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const created = addPlayer({
-      name,
-      country,
-      role,
-      basePrice,
-      matches,
-      strikeRate,
-      economy,
-      jersey,
-      description
-    });
-    if (sendToStage && created) {
-      selectPlayerForStage(created.id);
+    setErrorMsg('');
+
+    const stopMs = stopDate ? new Date(stopDate).getTime() : Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const payload = {
+      item_name: itemName.trim(),
+      description: description.trim(),
+      owner_id: Number(user?.id || 0),
+      item_image: itemImage.trim(),
+      initial_price: Math.max(1, Math.round(Number(initialPrice) || 0)),
+      start_date: Date.now(),
+      stop_date: stopMs
+    };
+
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/auctions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        throw new Error('Could not create auction. Verify backend server and login session.');
+      }
+
+      navigate('/');
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to create auction.');
+    } finally {
+      setSubmitting(false);
     }
-    props.history.push('/');
   };
 
   return (
@@ -41,139 +56,81 @@ const CreateAd = (props) => {
       <Row className="justify-content-center">
         <Col lg="7" md="9">
           <div className="ipl-stage-card p-4 p-md-5">
-            <span className="ipl-badge-role mb-2">Draft Registration</span>
-            <h1 className="ipl-player-name" style={{ fontSize: '2.3rem' }}>
-              Register New Player
+            <span className="ipl-badge-role mb-2">New Listing</span>
+            <h1 className="ipl-player-name" style={{ fontSize: '2.2rem' }}>
+              Create Auction
             </h1>
             <p className="mt-1 mb-0" style={{ color: '#A3B3CE', fontSize: '0.9rem' }}>
-              Add a domestic or overseas cricketer directly into the live mega auction pool.
+              List an item in the Aurabid PostgreSQL marketplace.
             </p>
             <hr className="ipl-divider my-4" />
 
             <form onSubmit={handleSubmit}>
               <Row className="g-3">
-                <Col md="8">
-                  <label className="ipl-label">Player Full Name</label>
-                  <input
-                    type="text"
-                    className="form-control ipl-input"
-                    placeholder="e.g. Glenn Maxwell"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
-                </Col>
-                <Col md="4">
-                  <label className="ipl-label">Jersey #</label>
-                  <input
-                    type="number"
-                    className="form-control ipl-input ipl-tabular"
-                    placeholder="e.g. 32"
-                    value={jersey}
-                    onChange={(e) => setJersey(e.target.value)}
-                  />
-                </Col>
-
-                <Col md="6">
-                  <label className="ipl-label">Country (non-India = Overseas badge)</label>
-                  <input
-                    type="text"
-                    className="form-control ipl-input"
-                    placeholder="India, Australia, England..."
-                    value={country}
-                    onChange={(e) => setCountry(e.target.value)}
-                    required
-                  />
-                </Col>
-                <Col md="6">
-                  <label className="ipl-label">Role</label>
-                  <select
-                    className="form-select ipl-input"
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                  >
-                    {ROLES.map((r) => (
-                      <option key={r} value={r} style={{ background: '#0A1128' }}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </Col>
-
-                <Col md="4">
-                  <label className="ipl-label">Base Price (₹ Lakhs)</label>
-                  <input
-                    type="number"
-                    min="20"
-                    className="form-control ipl-input ipl-tabular"
-                    placeholder="200 = ₹2 Cr"
-                    value={basePrice}
-                    onChange={(e) => setBasePrice(e.target.value)}
-                    required
-                  />
-                </Col>
-                <Col md="4">
-                  <label className="ipl-label">T20 Matches</label>
-                  <input
-                    type="number"
-                    min="0"
-                    className="form-control ipl-input ipl-tabular"
-                    value={matches}
-                    onChange={(e) => setMatches(e.target.value)}
-                  />
-                </Col>
-                <Col md="2">
-                  <label className="ipl-label">Strike Rate</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    className="form-control ipl-input ipl-tabular"
-                    placeholder="145.0"
-                    value={strikeRate}
-                    onChange={(e) => setStrikeRate(e.target.value)}
-                  />
-                </Col>
-                <Col md="2">
-                  <label className="ipl-label">Economy</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    className="form-control ipl-input ipl-tabular"
-                    placeholder="7.80"
-                    value={economy}
-                    onChange={(e) => setEconomy(e.target.value)}
-                  />
-                </Col>
-
                 <Col xs="12">
-                  <label className="ipl-label">Scouting Report</label>
+                  <label className="ipl-label">Item Name</label>
                   <input
                     type="text"
                     className="form-control ipl-input"
-                    placeholder="Key strengths, powerplay/death overs role, captaincy value..."
+                    placeholder="e.g. Vintage Acoustic Guitar"
+                    value={itemName}
+                    onChange={(e) => setItemName(e.target.value)}
+                    required
+                  />
+                </Col>
+                <Col xs="12">
+                  <label className="ipl-label">Description</label>
+                  <textarea
+                    rows="3"
+                    className="form-control ipl-input"
+                    placeholder="Condition, dimensions, notable details..."
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
+                    required
                   />
                 </Col>
-
                 <Col xs="12">
-                  <label className="d-inline-flex align-items-center gap-2" style={{ color: '#A3B3CE', cursor: 'pointer', fontSize: '0.88rem' }}>
-                    <input
-                      type="checkbox"
-                      checked={sendToStage}
-                      onChange={(e) => setSendToStage(e.target.checked)}
-                    />
-                    Send player straight to the Center Stage spotlight
-                  </label>
+                  <label className="ipl-label">Image URL</label>
+                  <input
+                    type="url"
+                    className="form-control ipl-input"
+                    placeholder="https://example.com/item.jpg"
+                    value={itemImage}
+                    onChange={(e) => setItemImage(e.target.value)}
+                  />
+                </Col>
+                <Col md="6">
+                  <label className="ipl-label">Initial Price</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="form-control ipl-input ipl-tabular"
+                    placeholder="100"
+                    value={initialPrice}
+                    onChange={(e) => setInitialPrice(e.target.value)}
+                    required
+                  />
+                </Col>
+                <Col md="6">
+                  <label className="ipl-label">End Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    className="form-control ipl-input"
+                    value={stopDate}
+                    onChange={(e) => setStopDate(e.target.value)}
+                    required
+                  />
                 </Col>
               </Row>
 
+              {errorMsg && <p className="ipl-alert-error mt-3 mb-0">{errorMsg}</p>}
+
               <div className="d-flex justify-content-end gap-2 mt-4">
-                <button type="button" className="ipl-btn-ghost" onClick={() => props.history.push('/')}>
+                <button type="button" className="ipl-btn-ghost" onClick={() => navigate('/')}>
                   Cancel
                 </button>
-                <button type="submit" className="ipl-btn-gold px-4">
-                  Enter Auction Pool
+                <button type="submit" className="ipl-btn-gold px-4" disabled={submitting}>
+                  {submitting ? 'Publishing...' : 'Publish Auction'}
                 </button>
               </div>
             </form>

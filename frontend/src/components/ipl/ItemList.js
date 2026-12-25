@@ -1,6 +1,6 @@
 import React, { useContext, useState } from 'react';
-import { AuctionContext } from '../../contexts/AuctionContextProvider';
 import { Row, Col, Card, CardImg, CardBody } from 'reactstrap';
+import { AuctionContext } from '../../contexts/AuctionContextProvider';
 import { ROLES, formatINRShort } from '../../data/iplData';
 
 const STATUS_FILTERS = ['ALL', 'LIVE', 'UPCOMING', 'SOLD', 'UNSOLD'];
@@ -32,7 +32,6 @@ const ItemList = () => {
 
   return (
     <div className="mt-4">
-      {/* Pool Header & Filters */}
       <div className="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 mb-3 pb-2" style={{ borderBottom: '1px solid #243356' }}>
         <div>
           <h2 className="ipl-display fw-bold mb-0" style={{ color: '#F8FAFC', fontSize: '1.75rem' }}>
@@ -71,7 +70,6 @@ const ItemList = () => {
         </div>
       </div>
 
-      {/* Status Filter Strip */}
       <div className="d-flex flex-wrap gap-2 mb-3">
         {STATUS_FILTERS.map((st) => (
           <button

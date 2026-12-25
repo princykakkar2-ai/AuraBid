@@ -1,73 +1,103 @@
 import React, { useState, useContext } from 'react';
-import { Link } from 'react-router-dom';
-import { Container, Collapse, Navbar, NavbarToggler, Nav, NavItem } from 'reactstrap';
+import { Link, useNavigate } from 'react-router-dom';
+import { Container, Navbar, NavbarToggler, Nav, NavItem } from 'reactstrap';
 import { UserContext } from '../../contexts/UserContextProvider';
-import { AuctionContext } from '../../contexts/AuctionContextProvider';
 import { SocketContext } from '../../contexts/SocketContextProvider';
 
-const TopNavbar = () => {
-  const { user, persistUser } = useContext(UserContext);
-  const { ticker, searchQuery, setSearchQuery, activeTeam } = useContext(AuctionContext);
+const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
+  const { user, signOut } = useContext(UserContext);
   const { isConnected } = useContext(SocketContext);
+  const navigate = useNavigate();
 
   const [isOpen, setIsOpen] = useState(false);
-  const toggle = () => setIsOpen(!isOpen);
+  const toggle = () => setIsOpen((prev) => !prev);
+  const closeMenu = () => setIsOpen(false);
 
-  const logoutUser = () => {
-    persistUser(null);
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    navigate('/');
+    closeMenu();
   };
 
-  // Duplicate ticker list so CSS marquee loops seamlessly
-  const tickerLoop = [...ticker, ...ticker];
+  const handleLogout = async () => {
+    await signOut();
+    closeMenu();
+    navigate('/');
+  };
 
   return (
     <div className="ipl-navbar-wrap">
       <Container className="px-3">
         <Navbar dark expand="lg" className="py-2 px-0">
           <div className="d-flex align-items-center gap-3">
-            <Link to="/" className="ipl-brand">
-              <span className="ipl-brand-crest" aria-hidden="true">CA</span>
+            <Link to="/" className="ipl-brand" onClick={closeMenu}>
+              <span className="ipl-brand-crest" aria-hidden="true">AB</span>
               <div>
-                <h3 className="ipl-brand-title">CODE <span>AURA</span></h3>
-                <span className="ipl-brand-sub">IPL Mega Auction</span>
+                <h3 className="ipl-brand-title">AURA <span>BID</span></h3>
+                <span className="ipl-brand-sub">Live Auction Platform</span>
               </div>
             </Link>
             <span className="ipl-live-pill d-none d-sm-inline-flex">
-              <span className="ipl-live-dot" />
-              {isConnected ? 'On Air' : 'Offline'}
+              <span
+                className="ipl-live-dot"
+                style={{ background: isConnected ? '#10B981' : '#64748B', animation: isConnected ? undefined : 'none' }}
+              />
+              {isConnected ? 'Live' : 'Offline'}
             </span>
           </div>
 
-          <NavbarToggler onClick={toggle} style={{ borderColor: '#243356' }} />
-          <Collapse isOpen={isOpen} navbar>
+          <NavbarToggler onClick={toggle} style={{ borderColor: '#243356' }} aria-label="Toggle navigation" />
+          {/* Native Bootstrap 5 collapse avoids reactstrap Collapse / react-transition-group findDOMNode removal in React 19 */}
+          <div className={`collapse navbar-collapse ${isOpen ? 'show' : ''}`}>
             <Nav className="ms-auto align-items-lg-center gap-2 mt-3 mt-lg-0" navbar>
-              <form className="d-flex me-lg-2" onSubmit={(e) => e.preventDefault()}>
+              <form className="d-flex me-lg-2" onSubmit={handleSearchSubmit}>
                 <input
                   className="form-control ipl-search-input"
                   type="search"
-                  placeholder="Search player, country, role..."
-                  aria-label="Search players"
+                  placeholder="Search auctions..."
+                  aria-label="Search auctions"
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
                   autoComplete="off"
                 />
               </form>
 
               <NavItem>
-                <Link className="ipl-nav-link d-inline-block" to="/">Arena</Link>
-              </NavItem>
-              <NavItem>
-                <Link className="ipl-nav-link d-inline-block" to="/myauction">
-                  {activeTeam ? `${activeTeam.shortName} Squad` : 'My Squad'}
+                <Link className="ipl-nav-link d-inline-block" to="/" onClick={closeMenu}>
+                  Auctions
                 </Link>
               </NavItem>
               <NavItem>
-                <Link className="ipl-nav-link d-inline-block" to="/newauction">Add Player</Link>
+                <Link className="ipl-nav-link d-inline-block" to="/myauction" onClick={closeMenu}>
+                  My Auctions
+                </Link>
+              </NavItem>
+              <NavItem>
+                <Link className="ipl-nav-link d-inline-block" to="/newauction" onClick={closeMenu}>
+                  Create Auction
+                </Link>
+              </NavItem>
+              <NavItem>
+                <Link
+                  className="ipl-nav-link d-inline-block"
+                  to="/demo/ipl"
+                  onClick={closeMenu}
+                  style={{
+                    color: '#FFD700',
+                    border: '1px solid rgba(255, 215, 0, 0.45)',
+                    borderRadius: '0.35rem',
+                    padding: '0.35rem 0.7rem'
+                  }}
+                >
+                  IPL Demo
+                </Link>
               </NavItem>
 
               {!user ? (
                 <NavItem>
-                  <Link className="ipl-nav-link ipl-nav-cta d-inline-block" to="/user-login">Sign In</Link>
+                  <Link className="ipl-nav-link ipl-nav-cta d-inline-block" to="/user-login" onClick={closeMenu}>
+                    Sign In
+                  </Link>
                 </NavItem>
               ) : (
                 <div className="d-flex align-items-center gap-2">
@@ -84,42 +114,20 @@ const TopNavbar = () => {
                     {user.name}
                   </span>
                   <NavItem>
-                    <Link className="ipl-nav-link d-inline-block" onClick={logoutUser} to="/">Logout</Link>
+                    <button
+                      type="button"
+                      className="ipl-nav-link btn btn-link text-decoration-none p-0"
+                      onClick={handleLogout}
+                    >
+                      Logout
+                    </button>
                   </NavItem>
                 </div>
               )}
             </Nav>
-          </Collapse>
+          </div>
         </Navbar>
       </Container>
-
-      {/* Scrolling Live Bid Ticker */}
-      <div className="ipl-ticker-bar">
-        <div className="ipl-ticker-label">LIVE TICKER</div>
-        <div className="ipl-ticker-viewport">
-          <div className="ipl-ticker-track">
-            {tickerLoop.map((item, idx) => (
-              <span className="ipl-ticker-item" key={`${item.id}-${idx}`}>
-                <span
-                  style={{
-                    color:
-                      item.type === 'SOLD'
-                        ? '#10B981'
-                        : item.type === 'UNSOLD'
-                          ? '#94A3B8'
-                          : item.type === 'BID'
-                            ? '#FFD700'
-                            : '#38BDF8'
-                  }}
-                >
-                  ●
-                </span>
-                {item.text}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
     </div>
   );
 };
