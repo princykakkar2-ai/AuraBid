@@ -1,73 +1,33 @@
-import React, { useState, useEffect, useCallback, useContext } from 'react';
-import { Link } from 'react-router-dom';
-import { Container, Row, Col, Card, CardImg, CardBody } from 'reactstrap';
-import { SocketContext } from '../contexts/SocketContextProvider';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Container, Row, Col, Card, CardBody } from 'reactstrap';
 
-const formatPrice = (value) => {
+const formatBudget = (value) => {
   const num = Number(value) || 0;
-  return `$${num.toLocaleString()}`;
+  return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
-
-const formatDate = (timestamp) => {
-  if (!timestamp) return '—';
-  const date = new Date(Number(timestamp));
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString();
-};
-
-const FALLBACK_IMAGE =
-  'data:image/svg+xml;charset=UTF-8,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="360" viewBox="0 0 600 360">' +
-      '<rect width="600" height="360" fill="#121B33"/>' +
-      '<text x="300" y="188" fill="#6C7FA0" font-family="Arial, sans-serif" font-size="24" text-anchor="middle">No Image</text>' +
-    '</svg>'
-  );
 
 const Home = ({ searchQuery = '' }) => {
-  const { lastEvent } = useContext(SocketContext);
-  const [auctions, setAuctions] = useState([]);
-  const [highestBids, setHighestBids] = useState({});
+  const navigate = useNavigate();
+  const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [joinCode, setJoinCode] = useState('');
 
-  const loadAuctions = useCallback(async (query, signal) => {
+  const loadRooms = useCallback(async (signal) => {
     setLoading(true);
     setError('');
-    const trimmed = (query || '').trim();
-    const url = trimmed
-      ? `/api/auctions/search/${encodeURIComponent(trimmed)}`
-      : '/api/auctions';
-
     try {
-      const [auctionRes, bidsRes] = await Promise.all([
-        fetch(url, { signal }),
-        fetch('/api/bids', { signal }).catch(() => null)
-      ]);
-
-      if (!auctionRes.ok) {
-        throw new Error(`Backend responded with HTTP ${auctionRes.status}`);
+      const response = await fetch('/api/auctions', { signal });
+      if (!response.ok) {
+        throw new Error(`Backend responded with HTTP ${response.status}`);
       }
-
-      const auctionData = await auctionRes.json();
-      setAuctions(Array.isArray(auctionData) ? auctionData : []);
-
-      if (bidsRes && bidsRes.ok) {
-        const bidsData = await bidsRes.json();
-        const bidMap = {};
-        if (Array.isArray(bidsData)) {
-          bidsData.forEach((b) => {
-            const key = b.auction_id;
-            if (!bidMap[key] || Number(b.bid) > Number(bidMap[key].bid)) {
-              bidMap[key] = b;
-            }
-          });
-        }
-        setHighestBids(bidMap);
-      }
+      const data = await response.json();
+      setRooms(Array.isArray(data) ? data : []);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
-      setAuctions([]);
-      setError('Unable to reach the Aurabid backend API (http://localhost:9000). Start the Spring Boot server and PostgreSQL database, or try the local IPL Demo.');
+      setRooms([]);
+      setError('Unable to reach the Aurabid backend API (http://localhost:9000). Start Spring Boot or try the local IPL Demo.');
     } finally {
       if (!signal || !signal.aborted) {
         setLoading(false);
@@ -77,65 +37,82 @@ const Home = ({ searchQuery = '' }) => {
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      loadAuctions(searchQuery, controller.signal);
-    }, searchQuery.trim() ? 250 : 0);
+    loadRooms(controller.signal);
+    return () => controller.abort();
+  }, [loadRooms]);
 
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [searchQuery, loadAuctions]);
+  const filteredRooms = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return rooms;
+    return rooms.filter(
+      (r) =>
+        (r.title || '').toLowerCase().includes(q) ||
+        (r.roomCode || '').toLowerCase().includes(q)
+    );
+  }, [rooms, searchQuery]);
 
-  useEffect(() => {
-    if (!lastEvent || !lastEvent.payload) return;
-    if (lastEvent.action === 'auction') {
-      const created = lastEvent.payload;
-      setAuctions((prev) => {
-        if (prev.some((a) => a.id === created.id)) return prev;
-        return [created, ...prev];
-      });
-    } else if (lastEvent.action === 'bid') {
-      const newBid = lastEvent.payload;
-      setHighestBids((prev) => {
-        const current = prev[newBid.auction_id];
-        if (!current || Number(newBid.bid) > Number(current.bid)) {
-          return { ...prev, [newBid.auction_id]: newBid };
-        }
-        return prev;
-      });
+  const handleQuickJoin = (e) => {
+    e.preventDefault();
+    const cleaned = joinCode.trim().toUpperCase();
+    if (cleaned) {
+      navigate(`/room/${encodeURIComponent(cleaned)}`);
     }
-  }, [lastEvent]);
+  };
 
   return (
     <Container fluid="xl" className="px-3 px-md-4 my-4">
-      <div
-        className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4 pb-3"
-        style={{ borderBottom: '1px solid #243356' }}
-      >
-        <div>
-          <span className="ipl-badge-role mb-1">Live Marketplace</span>
-          <h1 className="ipl-player-name" style={{ fontSize: '2.2rem' }}>
-            Active Auctions
-          </h1>
-          <p className="mb-0 mt-1" style={{ color: '#A3B3CE', fontSize: '0.9rem' }}>
-            Real-time backend-backed auctions powered by Spring Boot, WebSocket, and PostgreSQL.
-          </p>
-        </div>
+      <div className="ipl-stage-card p-4 p-md-5 mb-4">
+        <Row className="g-4 align-items-center">
+          <Col lg="7">
+            <span className="ipl-badge-role mb-2">Real-Time Multi-Room Platform</span>
+            <h1 className="ipl-player-name" style={{ fontSize: '2.6rem' }}>
+              Active Auction Rooms
+            </h1>
+            <p className="mt-2 mb-4" style={{ color: '#A3B3CE', fontSize: '0.96rem', maxWidth: '580px' }}>
+              Host your own live auction room or join an existing room by code. Powered by Spring Boot,
+              H2 in-memory storage, JPA optimistic locking, and STOMP WebSockets.
+            </p>
+            <div className="d-flex flex-wrap gap-2">
+              <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
+                + Create Auction Room
+              </Link>
+              <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">
+                IPL Demo →
+              </Link>
+            </div>
+          </Col>
 
-        <div className="d-flex flex-wrap gap-2">
-          <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
-            + Create Auction
-          </Link>
-          <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">
-            IPL Demo →
-          </Link>
-        </div>
+          <Col lg="5">
+            <form
+              onSubmit={handleQuickJoin}
+              className="p-3 p-md-4 rounded-3"
+              style={{ background: 'rgba(6, 11, 26, 0.78)', border: '1px solid #243356' }}
+            >
+              <label className="ipl-label">Join by Room Code</label>
+              <div className="d-flex gap-2 mt-1">
+                <input
+                  type="text"
+                  className="form-control ipl-input text-uppercase"
+                  placeholder="e.g. IPL-2026"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  required
+                />
+                <button type="submit" className="ipl-btn-gold px-4">
+                  Enter
+                </button>
+              </div>
+              <p className="mb-0 mt-2" style={{ color: '#6C7FA0', fontSize: '0.78rem' }}>
+                Try the seeded sample room: <strong style={{ color: '#FFD700' }}>IPL-2026</strong>
+              </p>
+            </form>
+          </Col>
+        </Row>
       </div>
 
       {loading && (
         <div className="ipl-panel p-5 text-center" style={{ color: '#A3B3CE' }}>
-          Loading live auctions...
+          Loading auction rooms...
         </div>
       )}
 
@@ -148,7 +125,7 @@ const Home = ({ searchQuery = '' }) => {
             {error}
           </p>
           <div className="d-flex justify-content-center flex-wrap gap-2">
-            <button type="button" className="ipl-btn-ghost" onClick={() => loadAuctions(searchQuery)}>
+            <button type="button" className="ipl-btn-ghost" onClick={() => loadRooms()}>
               Retry Connection
             </button>
             <Link to="/demo/ipl" className="ipl-btn-gold text-decoration-none">
@@ -158,19 +135,17 @@ const Home = ({ searchQuery = '' }) => {
         </div>
       )}
 
-      {!loading && !error && auctions.length === 0 && (
+      {!loading && !error && filteredRooms.length === 0 && (
         <div className="ipl-panel p-5 text-center">
           <h4 className="ipl-display fw-bold mb-2" style={{ color: '#F8FAFC', fontSize: '1.5rem' }}>
-            {searchQuery.trim() ? 'No auctions matched your search' : 'No auctions listed yet'}
+            {searchQuery.trim() ? 'No rooms match your search' : 'No auction rooms yet'}
           </h4>
           <p className="mb-4" style={{ color: '#A3B3CE', fontSize: '0.92rem' }}>
-            {searchQuery.trim()
-              ? 'Try clearing the search query to browse all available items.'
-              : 'Be the first to list an auction item, or explore the local IPL simulator.'}
+            Create your first multi-room auction or jump into the local IPL simulator.
           </p>
           <div className="d-flex justify-content-center flex-wrap gap-2">
             <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
-              Create Auction
+              Create Room
             </Link>
             <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">
               IPL Demo
@@ -179,81 +154,85 @@ const Home = ({ searchQuery = '' }) => {
         </div>
       )}
 
-      {!loading && !error && auctions.length > 0 && (
+      {!loading && !error && filteredRooms.length > 0 && (
         <Row className="g-3">
-          {auctions.map((item) => {
-            const topBid = highestBids[item.id];
-            const currentPrice = topBid ? topBid.bid : item.initial_price;
-            const isExpired = item.stop_date && Number(item.stop_date) < Date.now();
-
-            return (
-              <Col xl="3" lg="4" md="6" sm="12" key={item.id}>
-                <Link to={`/${item.id}`} className="text-decoration-none">
-                  <Card className="ipl-player-card h-100">
-                    <div className="position-relative">
-                      <CardImg
-                        top
-                        className="ipl-player-card-img"
-                        src={item.item_image || FALLBACK_IMAGE}
-                        alt={item.item_name}
-                        onError={(e) => { e.currentTarget.src = FALLBACK_IMAGE; }}
-                      />
+          {filteredRooms.map((room) => (
+            <Col xl="4" md="6" sm="12" key={room.id}>
+              <Card className="ipl-player-card h-100">
+                <CardBody className="p-4 d-flex flex-column justify-content-between">
+                  <div>
+                    <div className="d-flex justify-content-between align-items-center mb-2 gap-2">
                       <span
-                        className="position-absolute ipl-display px-2 py-0 rounded fw-bold"
+                        className="ipl-display px-2 py-1 rounded fw-bold"
                         style={{
-                          bottom: '0.5rem',
-                          left: '0.5rem',
-                          fontSize: '0.72rem',
+                          fontSize: '0.82rem',
                           letterSpacing: '0.08em',
-                          background: isExpired ? '#475569' : '#10B981',
-                          color: '#0A1128'
+                          background: 'rgba(255, 215, 0, 0.14)',
+                          border: '1px solid rgba(255, 215, 0, 0.45)',
+                          color: '#FFD700'
                         }}
                       >
-                        {isExpired ? 'ENDED' : 'ACTIVE'}
+                        {room.roomCode}
+                      </span>
+                      <span
+                        className="ipl-display px-2 py-0 rounded fw-bold"
+                        style={{
+                          fontSize: '0.72rem',
+                          background: room.liveItems > 0 ? '#10B981' : '#334155',
+                          color: room.liveItems > 0 ? '#0A1128' : '#E2E8F0'
+                        }}
+                      >
+                        {room.liveItems > 0 ? 'LIVE NOW' : 'READY'}
                       </span>
                     </div>
 
-                    <CardBody className="p-3 d-flex flex-column justify-content-between">
-                      <div>
-                        <h5 className="ipl-display fw-bold mb-1" style={{ color: '#F8FAFC', fontSize: '1.3rem' }}>
-                          {item.item_name}
-                        </h5>
-                        <p
-                          className="mb-3"
-                          style={{
-                            color: '#94A3B8',
-                            fontSize: '0.84rem',
-                            display: '-webkit-box',
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: 'vertical',
-                            overflow: 'hidden'
-                          }}
-                        >
-                          {item.description || 'No description provided.'}
-                        </p>
-                      </div>
+                    <h4 className="ipl-display fw-bold mb-2" style={{ color: '#F8FAFC', fontSize: '1.5rem' }}>
+                      {room.title}
+                    </h4>
 
-                      <div>
-                        <div className="d-flex justify-content-between align-items-end">
-                          <div>
-                            <span className="ipl-stat-label" style={{ fontSize: '0.62rem' }}>
-                              {topBid ? 'Leading Bid' : 'Starting Price'}
-                            </span>
-                            <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.3rem', color: '#FFD700', lineHeight: 1 }}>
-                              {formatPrice(currentPrice)}
-                            </span>
-                          </div>
-                          <span style={{ color: '#6C7FA0', fontSize: '0.74rem' }}>
-                            Ends {formatDate(item.stop_date)}
-                          </span>
-                        </div>
+                    <div
+                      className="d-flex justify-content-between text-center py-2 px-1 rounded mb-3"
+                      style={{ background: 'rgba(6, 11, 26, 0.72)', border: '1px solid #243356' }}
+                    >
+                      <div className="flex-fill">
+                        <span className="ipl-stat-label" style={{ fontSize: '0.58rem' }}>TEAMS</span>
+                        <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.15rem', color: '#F8FAFC' }}>
+                          {room.participantCount}
+                        </span>
                       </div>
-                    </CardBody>
-                  </Card>
-                </Link>
-              </Col>
-            );
-          })}
+                      <div className="flex-fill" style={{ borderLeft: '1px solid #243356', borderRight: '1px solid #243356' }}>
+                        <span className="ipl-stat-label" style={{ fontSize: '0.58rem' }}>ITEMS</span>
+                        <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.15rem', color: '#38BDF8' }}>
+                          {room.totalItems}
+                        </span>
+                      </div>
+                      <div className="flex-fill">
+                        <span className="ipl-stat-label" style={{ fontSize: '0.58rem' }}>SOLD</span>
+                        <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.15rem', color: '#10B981' }}>
+                          {room.soldItems}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="d-flex justify-content-between align-items-end gap-2">
+                    <div>
+                      <span className="ipl-stat-label" style={{ fontSize: '0.6rem' }}>Default Budget</span>
+                      <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.25rem', color: '#FFD700', lineHeight: 1 }}>
+                        {formatBudget(room.defaultBudgetPerParticipant)}
+                      </span>
+                    </div>
+                    <Link
+                      to={`/room/${encodeURIComponent(room.roomCode)}`}
+                      className="ipl-btn-gold text-decoration-none"
+                    >
+                      Enter Room →
+                    </Link>
+                  </div>
+                </CardBody>
+              </Card>
+            </Col>
+          ))}
         </Row>
       )}
     </Container>
