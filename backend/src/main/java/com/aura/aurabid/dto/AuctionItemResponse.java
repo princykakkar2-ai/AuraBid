@@ -3,11 +3,13 @@ package com.aura.aurabid.dto;
 import com.aura.aurabid.entity.ItemStatus;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 public record AuctionItemResponse(
         Long id,
         String name,
         String categoryOrRole,
+        String description,
         BigDecimal basePrice,
         BigDecimal currentBid,
         BigDecimal soldPrice,
@@ -17,6 +19,8 @@ public record AuctionItemResponse(
         String winnerParticipantName,
         ItemStatus status,
         Integer queueOrder,
-        Long version
+        Long version,
+        Instant createdAt,
+        Instant updatedAt
 ) {
 }

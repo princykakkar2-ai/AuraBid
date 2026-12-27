@@ -1,15 +1,19 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Container, Row, Col, Card, CardBody } from 'reactstrap';
+import { UserContext } from '../contexts/UserContextProvider';
 
-const formatBudget = (value) => {
-  const num = Number(value) || 0;
-  return num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-};
+const STATUS_FILTERS = ['ALL', 'UPCOMING', 'LIVE', 'COMPLETED'];
+
+const formatBudget = (value) =>
+  (Number(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const Home = ({ searchQuery = '' }) => {
+  const { isAuthenticated, hasRole, token } = useContext(UserContext);
   const navigate = useNavigate();
+
   const [rooms, setRooms] = useState([]);
+  const [statusFilter, setStatusFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [joinCode, setJoinCode] = useState('');
@@ -18,7 +22,14 @@ const Home = ({ searchQuery = '' }) => {
     setLoading(true);
     setError('');
     try {
-      const response = await fetch('/api/auctions', { signal });
+      const params = new URLSearchParams();
+      if (searchQuery.trim()) params.set('search', searchQuery.trim());
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      const qs = params.toString();
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const response = await fetch(`/api/auctions${qs ? `?${qs}` : ''}`, { headers, signal });
       if (!response.ok) {
         throw new Error(`Backend responded with HTTP ${response.status}`);
       }
@@ -33,23 +44,16 @@ const Home = ({ searchQuery = '' }) => {
         setLoading(false);
       }
     }
-  }, []);
+  }, [searchQuery, statusFilter, token]);
 
   useEffect(() => {
     const controller = new AbortController();
-    loadRooms(controller.signal);
-    return () => controller.abort();
-  }, [loadRooms]);
-
-  const filteredRooms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return rooms;
-    return rooms.filter(
-      (r) =>
-        (r.title || '').toLowerCase().includes(q) ||
-        (r.roomCode || '').toLowerCase().includes(q)
-    );
-  }, [rooms, searchQuery]);
+    const timer = setTimeout(() => loadRooms(controller.signal), searchQuery.trim() ? 200 : 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadRooms, searchQuery]);
 
   const handleQuickJoin = (e) => {
     e.preventDefault();
@@ -65,17 +69,27 @@ const Home = ({ searchQuery = '' }) => {
         <Row className="g-4 align-items-center">
           <Col lg="7">
             <span className="ipl-badge-role mb-2">Real-Time Multi-Room Platform</span>
-            <h1 className="ipl-player-name" style={{ fontSize: '2.6rem' }}>
-              Active Auction Rooms
+            <h1 className="ipl-player-name" style={{ fontSize: '2.55rem' }}>
+              Explore Auction Rooms
             </h1>
             <p className="mt-2 mb-4" style={{ color: '#A3B3CE', fontSize: '0.96rem', maxWidth: '580px' }}>
-              Host your own live auction room or join an existing room by code. Powered by Spring Boot,
-              H2 in-memory storage, JPA optimistic locking, and STOMP WebSockets.
+              Secured with JWT authentication, BCrypt password hashing, role-based host authorization,
+              private invitation rooms, optimistic locking, and live STOMP WebSockets.
             </p>
             <div className="d-flex flex-wrap gap-2">
-              <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
-                + Create Auction Room
-              </Link>
+              {isAuthenticated && hasRole('HOST', 'ADMIN') ? (
+                <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
+                  + Create Auction Room
+                </Link>
+              ) : !isAuthenticated ? (
+                <Link to="/register" className="ipl-btn-gold text-decoration-none">
+                  Get Started Free
+                </Link>
+              ) : (
+                <Link to="/participant/dashboard" className="ipl-btn-gold text-decoration-none">
+                  My Joined Rooms
+                </Link>
+              )}
               <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">
                 IPL Demo →
               </Link>
@@ -88,7 +102,7 @@ const Home = ({ searchQuery = '' }) => {
               className="p-3 p-md-4 rounded-3"
               style={{ background: 'rgba(6, 11, 26, 0.78)', border: '1px solid #243356' }}
             >
-              <label className="ipl-label">Join by Room Code</label>
+              <label className="ipl-label">Enter Room by Code</label>
               <div className="d-flex gap-2 mt-1">
                 <input
                   type="text"
@@ -98,21 +112,39 @@ const Home = ({ searchQuery = '' }) => {
                   onChange={(e) => setJoinCode(e.target.value)}
                   required
                 />
-                <button type="submit" className="ipl-btn-gold px-4">
-                  Enter
-                </button>
+                <button type="submit" className="ipl-btn-gold px-4">Enter</button>
               </div>
               <p className="mb-0 mt-2" style={{ color: '#6C7FA0', fontSize: '0.78rem' }}>
-                Try the seeded sample room: <strong style={{ color: '#FFD700' }}>IPL-2026</strong>
+                Public sample room: <strong style={{ color: '#FFD700' }}>IPL-2026</strong> · Private rooms prompt for invitation code.
               </p>
             </form>
           </Col>
         </Row>
       </div>
 
+      {/* Status Filter Bar */}
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div className="d-flex flex-wrap gap-2">
+          {STATUS_FILTERS.map((st) => (
+            <button
+              key={st}
+              type="button"
+              className={`ipl-filter-chip ${statusFilter === st ? 'is-active' : ''}`}
+              onClick={() => setStatusFilter(st)}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+        <span style={{ color: '#6C7FA0', fontSize: '0.84rem' }}>
+          {rooms.length} room{rooms.length === 1 ? '' : 's'} found
+        </span>
+      </div>
+
       {loading && (
         <div className="ipl-panel p-5 text-center" style={{ color: '#A3B3CE' }}>
-          Loading auction rooms...
+          <div className="spinner-border text-warning mb-2" role="status" />
+          <div>Loading auction rooms...</div>
         </div>
       )}
 
@@ -128,35 +160,24 @@ const Home = ({ searchQuery = '' }) => {
             <button type="button" className="ipl-btn-ghost" onClick={() => loadRooms()}>
               Retry Connection
             </button>
-            <Link to="/demo/ipl" className="ipl-btn-gold text-decoration-none">
-              Open IPL Demo
-            </Link>
+            <Link to="/demo/ipl" className="ipl-btn-gold text-decoration-none">Open IPL Demo</Link>
           </div>
         </div>
       )}
 
-      {!loading && !error && filteredRooms.length === 0 && (
+      {!loading && !error && rooms.length === 0 && (
         <div className="ipl-panel p-5 text-center">
-          <h4 className="ipl-display fw-bold mb-2" style={{ color: '#F8FAFC', fontSize: '1.5rem' }}>
-            {searchQuery.trim() ? 'No rooms match your search' : 'No auction rooms yet'}
-          </h4>
-          <p className="mb-4" style={{ color: '#A3B3CE', fontSize: '0.92rem' }}>
-            Create your first multi-room auction or jump into the local IPL simulator.
+          <h4 className="ipl-display fw-bold mb-2 text-white">No auction rooms found</h4>
+          <p className="mb-3" style={{ color: '#A3B3CE', fontSize: '0.92rem' }}>
+            Try adjusting your search or status filter, or explore the local IPL simulator.
           </p>
-          <div className="d-flex justify-content-center flex-wrap gap-2">
-            <Link to="/newauction" className="ipl-btn-gold text-decoration-none">
-              Create Room
-            </Link>
-            <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">
-              IPL Demo
-            </Link>
-          </div>
+          <Link to="/demo/ipl" className="ipl-btn-gold text-decoration-none">Open IPL Demo</Link>
         </div>
       )}
 
-      {!loading && !error && filteredRooms.length > 0 && (
+      {!loading && !error && rooms.length > 0 && (
         <Row className="g-3">
-          {filteredRooms.map((room) => (
+          {rooms.map((room) => (
             <Col xl="4" md="6" sm="12" key={room.id}>
               <Card className="ipl-player-card h-100">
                 <CardBody className="p-4 d-flex flex-column justify-content-between">
@@ -174,29 +195,43 @@ const Home = ({ searchQuery = '' }) => {
                       >
                         {room.roomCode}
                       </span>
-                      <span
-                        className="ipl-display px-2 py-0 rounded fw-bold"
-                        style={{
-                          fontSize: '0.72rem',
-                          background: room.liveItems > 0 ? '#10B981' : '#334155',
-                          color: room.liveItems > 0 ? '#0A1128' : '#E2E8F0'
-                        }}
-                      >
-                        {room.liveItems > 0 ? 'LIVE NOW' : 'READY'}
-                      </span>
+                      <div className="d-flex gap-1">
+                        {room.isPrivate && (
+                          <span className="ipl-badge-overseas" style={{ fontSize: '0.68rem' }}>PRIVATE</span>
+                        )}
+                        <span
+                          className="ipl-display px-2 py-0 rounded fw-bold"
+                          style={{
+                            fontSize: '0.72rem',
+                            background:
+                              room.status === 'LIVE'
+                                ? '#10B981'
+                                : room.status === 'COMPLETED'
+                                  ? '#475569'
+                                  : '#334155',
+                            color: room.status === 'LIVE' ? '#0A1128' : '#E2E8F0'
+                          }}
+                        >
+                          {room.status}
+                        </span>
+                      </div>
                     </div>
 
-                    <h4 className="ipl-display fw-bold mb-2" style={{ color: '#F8FAFC', fontSize: '1.5rem' }}>
+                    <h4 className="ipl-display fw-bold mb-1 text-white" style={{ fontSize: '1.45rem' }}>
                       {room.title}
                     </h4>
+                    <p className="small mb-2" style={{ color: '#94A3B8' }}>
+                      Host: <strong className="text-white">{room.hostName}</strong> ·{' '}
+                      {room.createdAt ? new Date(room.createdAt).toLocaleDateString() : '—'}
+                    </p>
 
                     <div
                       className="d-flex justify-content-between text-center py-2 px-1 rounded mb-3"
                       style={{ background: 'rgba(6, 11, 26, 0.72)', border: '1px solid #243356' }}
                     >
                       <div className="flex-fill">
-                        <span className="ipl-stat-label" style={{ fontSize: '0.58rem' }}>TEAMS</span>
-                        <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.15rem', color: '#F8FAFC' }}>
+                        <span className="ipl-stat-label" style={{ fontSize: '0.58rem' }}>PARTICIPANTS</span>
+                        <span className="ipl-display fw-bold ipl-tabular text-white" style={{ fontSize: '1.15rem' }}>
                           {room.participantCount}
                         </span>
                       </div>
@@ -218,7 +253,7 @@ const Home = ({ searchQuery = '' }) => {
                   <div className="d-flex justify-content-between align-items-end gap-2">
                     <div>
                       <span className="ipl-stat-label" style={{ fontSize: '0.6rem' }}>Default Budget</span>
-                      <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.25rem', color: '#FFD700', lineHeight: 1 }}>
+                      <span className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.2rem', color: '#FFD700', lineHeight: 1 }}>
                         {formatBudget(room.defaultBudgetPerParticipant)}
                       </span>
                     </div>

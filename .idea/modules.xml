@@ -2,7 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
-      <module fileurl="file://$PROJECT_DIR$/.idea/mridu-auction-develop.iml" filepath="$PROJECT_DIR$/.idea/mridu-auction-develop.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/aurabid.iml" filepath="$PROJECT_DIR$/.idea/aurabid.iml" />
     </modules>
   </component>
 </project>

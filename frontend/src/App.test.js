@@ -2,19 +2,29 @@ import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import App from './App';
 
-describe('Aurabid multi-room platform & IPL demo', () => {
+describe('Aurabid Priority 1 frontend & IPL demo', () => {
   beforeEach(() => {
+    localStorage.clear();
     window.history.pushState({}, '', '/');
     global.fetch = jest.fn((url) => {
       if (String(url).includes('/api/auctions/IPL-2026')) {
         return Promise.resolve({
           ok: true,
+          status: 200,
           json: () =>
             Promise.resolve({
               id: 1,
               roomCode: 'IPL-2026',
               title: 'IPL 2026 Mega Auction',
+              description: 'Seeded public room',
               defaultBudgetPerParticipant: 100.0,
+              hostId: 2,
+              hostName: 'Auction Host',
+              status: 'UPCOMING',
+              isPrivate: false,
+              isCurrentUserHost: false,
+              currentUserParticipantId: null,
+              createdAt: '2026-12-27T08:00:00Z',
               participants: [
                 { id: 1, name: 'Mumbai Titans', initialBudget: 100, remainingBudget: 100 }
               ],
@@ -30,18 +40,23 @@ describe('Aurabid multi-room platform & IPL demo', () => {
       }
       return Promise.resolve({
         ok: true,
+        status: 200,
         json: () =>
           Promise.resolve([
             {
               id: 1,
               roomCode: 'IPL-2026',
               title: 'IPL 2026 Mega Auction',
+              hostName: 'Auction Host',
+              status: 'UPCOMING',
+              isPrivate: false,
               defaultBudgetPerParticipant: 100.0,
               participantCount: 3,
               totalItems: 5,
               liveItems: 0,
               upcomingItems: 5,
-              soldItems: 0
+              soldItems: 0,
+              createdAt: '2026-12-27T08:00:00Z'
             }
           ])
       });
@@ -52,18 +67,17 @@ describe('Aurabid multi-room platform & IPL demo', () => {
     jest.restoreAllMocks();
   });
 
-  test('renders multi-room lobby on / with seeded room and IPL Demo link', async () => {
+  test('renders Explore Auction Rooms lobby on / with IPL Demo link', async () => {
     render(
       <React.StrictMode>
         <App />
       </React.StrictMode>
     );
 
-    expect(await screen.findByText('Active Auction Rooms')).toBeInTheDocument();
+    expect(await screen.findByText('Explore Auction Rooms')).toBeInTheDocument();
     expect(await screen.findByText('IPL 2026 Mega Auction')).toBeInTheDocument();
-    const demoLinks = screen.getAllByRole('link', { name: /IPL Demo/i });
-    expect(demoLinks.length).toBeGreaterThan(0);
-    expect(demoLinks[0]).toHaveAttribute('href', '/demo/ipl');
+    const [demoLink] = screen.getAllByRole('link', { name: /IPL Demo/i });
+    expect(demoLink).toHaveAttribute('href', '/demo/ipl');
   });
 
   test('navigates to /demo/ipl and preserves local simulation banner', async () => {
@@ -73,7 +87,7 @@ describe('Aurabid multi-room platform & IPL demo', () => {
       </React.StrictMode>
     );
 
-    await screen.findByText('Active Auction Rooms');
+    await screen.findByText('Explore Auction Rooms');
     const [demoLink] = screen.getAllByRole('link', { name: /IPL Demo/i });
     fireEvent.click(demoLink);
 
@@ -83,7 +97,35 @@ describe('Aurabid multi-room platform & IPL demo', () => {
     expect(screen.getByText(/Franchise Purse Board/i)).toBeInTheDocument();
   });
 
-  test('loads live room snapshot on /room/IPL-2026', async () => {
+  test('protected route /newauction redirects unauthenticated user to /login', async () => {
+    window.history.pushState({}, '', '/newauction');
+    render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+
+    expect(await screen.findByRole('heading', { name: /Sign In/i })).toBeInTheDocument();
+  });
+
+  test('shows 403 access denied when PARTICIPANT tries to visit /host/dashboard', async () => {
+    localStorage.setItem('aurabid_jwt_token', 'fake-test-token');
+    localStorage.setItem(
+      'aurabid_user',
+      JSON.stringify({ id: 9, fullName: 'Test Bidder', email: 'b@example.com', role: 'PARTICIPANT' })
+    );
+    window.history.pushState({}, '', '/host/dashboard');
+
+    render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+
+    expect(await screen.findByText(/Insufficient Permissions/i)).toBeInTheDocument();
+  });
+
+  test('loads public room on /room/IPL-2026 without exposing host controls', async () => {
     window.history.pushState({}, '', '/room/IPL-2026');
     render(
       <React.StrictMode>
@@ -94,16 +136,6 @@ describe('Aurabid multi-room platform & IPL demo', () => {
     expect(await screen.findByText('IPL 2026 Mega Auction')).toBeInTheDocument();
     expect(screen.getByText('Mumbai Titans')).toBeInTheDocument();
     expect(screen.getByText('Rishabh Pant')).toBeInTheDocument();
-  });
-
-  test('renders Create Auction Room form on /newauction without auth redirect', async () => {
-    window.history.pushState({}, '', '/newauction');
-    render(
-      <React.StrictMode>
-        <App />
-      </React.StrictMode>
-    );
-
-    expect(await screen.findByRole('heading', { name: /Create Auction Room/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Hammer/i })).not.toBeInTheDocument();
   });
 });

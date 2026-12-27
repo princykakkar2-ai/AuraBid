@@ -6,8 +6,6 @@
 /backend/out
 /backend/.idea
 /backend/*.ser
-/backend/mriduauction.iml
-
 /backend/target/
 /backend/!.mvn/wrapper/maven-wrapper.jar
 /backend/!**/src/main/**/target/

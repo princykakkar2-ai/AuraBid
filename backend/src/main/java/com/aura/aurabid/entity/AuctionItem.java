@@ -8,8 +8,11 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PrePersist;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import lombok.AllArgsConstructor;
@@ -19,9 +22,15 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 
 @Entity
-@Table(name = "auction_items")
+@Table(
+        name = "auction_items",
+        indexes = {
+                @Index(name = "idx_auction_items_room_status", columnList = "room_id,status")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor
@@ -43,6 +52,9 @@ public class AuctionItem {
     @Column(name = "category_or_role", nullable = false, length = 80)
     private String categoryOrRole;
 
+    @Column(length = 500)
+    private String description;
+
     @Column(name = "base_price", nullable = false, precision = 15, scale = 2)
     private BigDecimal basePrice;
 
@@ -62,11 +74,35 @@ public class AuctionItem {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private ItemStatus status;
+    @Builder.Default
+    private ItemStatus status = ItemStatus.UPCOMING;
 
     @Column(name = "queue_order", nullable = false)
     private Integer queueOrder;
 
     @Version
     private Long version;
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @PrePersist
+    protected void onCreate() {
+        Instant now = Instant.now();
+        if (createdAt == null) {
+            createdAt = now;
+        }
+        updatedAt = now;
+        if (status == null) {
+            status = ItemStatus.UPCOMING;
+        }
+    }
+
+    @PreUpdate
+    protected void onUpdate() {
+        updatedAt = Instant.now();
+    }
 }
