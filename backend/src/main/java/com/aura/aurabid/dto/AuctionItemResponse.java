@@ -10,6 +10,7 @@ public record AuctionItemResponse(
         String name,
         String categoryOrRole,
         String description,
+        String imageUrl,
         BigDecimal basePrice,
         BigDecimal currentBid,
         BigDecimal soldPrice,

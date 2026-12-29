@@ -6,6 +6,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
@@ -19,7 +20,13 @@ import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
-@Table(name = "bid_records")
+@Table(
+        name = "bid_records",
+        indexes = {
+                @Index(name = "idx_bid_records_room_item_placed", columnList = "room_id,item_id,placed_at"),
+                @Index(name = "idx_bid_records_room_placed", columnList = "room_id,placed_at")
+        }
+)
 @Getter
 @Setter
 @NoArgsConstructor

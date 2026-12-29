@@ -21,6 +21,7 @@ public record RoomStateResponse(
         Instant createdAt,
         Instant updatedAt,
         Instant closedAt,
+        TimerSnapshot timer,
         List<ParticipantResponse> participants,
         AuctionItemResponse activeItem,
         List<AuctionItemResponse> upcomingItems,

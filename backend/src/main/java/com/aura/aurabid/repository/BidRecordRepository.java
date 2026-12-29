@@ -7,7 +7,8 @@ import java.util.List;
 
 public interface BidRecordRepository extends JpaRepository<BidRecord, Long> {
     List<BidRecord> findTop20ByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(Long roomId, Long itemId);
+    List<BidRecord> findByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(Long roomId, Long itemId);
     List<BidRecord> findTop25ByRoomIdOrderByPlacedAtDescIdDesc(Long roomId);
-    List<BidRecord> findByItemId(Long itemId);
+    List<BidRecord> findByRoomIdOrderByPlacedAtDescIdDesc(Long roomId);
     boolean existsByItemId(Long itemId);
 }

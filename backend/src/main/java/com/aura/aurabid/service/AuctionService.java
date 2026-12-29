@@ -12,6 +12,7 @@ import com.aura.aurabid.dto.MyParticipationResponse;
 import com.aura.aurabid.dto.ParticipantResponse;
 import com.aura.aurabid.dto.PlaceBidRequest;
 import com.aura.aurabid.dto.RoomStateResponse;
+import com.aura.aurabid.dto.TimerSnapshot;
 import com.aura.aurabid.dto.UpdateItemRequest;
 import com.aura.aurabid.dto.UpdateRoomRequest;
 import com.aura.aurabid.entity.AuctionItem;
@@ -36,6 +37,7 @@ import com.aura.aurabid.repository.ParticipantRepository;
 import com.aura.aurabid.repository.UserRepository;
 import com.aura.aurabid.security.CustomUserDetails;
 import com.aura.aurabid.security.TokenHashUtil;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -64,7 +66,13 @@ public class AuctionService {
     private final AuctionItemRepository itemRepository;
     private final BidRecordRepository bidRecordRepository;
     private final UserRepository userRepository;
+    private final AuctionTimerService timerService;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @PostConstruct
+    void initTimerCallback() {
+        timerService.registerExpirationCallback(this::autoFinalizeExpiredItem);
+    }
 
     @Transactional(readOnly = true)
     public List<AuctionRoomSummaryResponse> listRooms(String search, RoomStatus status, CustomUserDetails currentUser) {
@@ -198,6 +206,7 @@ public class AuctionService {
                 null,
                 null,
                 null,
+                timerService.getSnapshot(saved.getRoomCode()),
                 "Room details updated by host",
                 Instant.now()
         ));
@@ -217,12 +226,11 @@ public class AuctionService {
             throw new InvalidRequestException("Room " + room.getRoomCode() + " is already COMPLETED");
         }
 
-        // Move any active LIVE item to UNSOLD safely before completing the room
+        timerService.stopTimer(room.getRoomCode());
+
+        // Finalize any active LIVE item cleanly (UNSOLD if no bids, SOLD if leading bidder exists)
         itemRepository.findFirstByRoomIdAndStatus(room.getId(), ItemStatus.LIVE)
-                .ifPresent(live -> {
-                    live.setStatus(ItemStatus.UNSOLD);
-                    itemRepository.save(live);
-                });
+                .ifPresent(live -> finalizeItemSafely(room, live));
 
         room.setStatus(RoomStatus.COMPLETED);
         room.setClosedAt(Instant.now());
@@ -231,6 +239,7 @@ public class AuctionService {
         broadcast(saved.getRoomCode(), new AuctionEvent(
                 "ROOM_CLOSED",
                 saved.getRoomCode(),
+                null,
                 null,
                 null,
                 null,
@@ -302,6 +311,7 @@ public class AuctionService {
                 room.getCreatedAt(),
                 room.getUpdatedAt(),
                 room.getClosedAt(),
+                timerService.getSnapshot(room.getRoomCode()),
                 participants,
                 activeItem,
                 upcomingItems,
@@ -309,6 +319,44 @@ public class AuctionService {
                 unsoldItems,
                 recentBids
         );
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuctionItemResponse> listRoomItems(String roomCode, String inviteCode, CustomUserDetails currentUser) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertCanViewRoom(room, inviteCode, currentUser);
+        return itemRepository.findByRoomIdOrderByQueueOrderAscIdAsc(room.getId()).stream()
+                .map(this::toItemResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BidRecordResponse> getItemBidHistory(
+            String roomCode,
+            Long itemId,
+            String inviteCode,
+            CustomUserDetails currentUser
+    ) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertCanViewRoom(room, inviteCode, currentUser);
+        itemRepository.findByIdAndRoomId(itemId, room.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Item " + itemId + " not found in room " + room.getRoomCode()));
+        return bidRecordRepository.findByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(room.getId(), itemId).stream()
+                .map(this::toBidRecordResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BidRecordResponse> getRoomBidHistory(
+            String roomCode,
+            String inviteCode,
+            CustomUserDetails currentUser
+    ) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertCanViewRoom(room, inviteCode, currentUser);
+        return bidRecordRepository.findByRoomIdOrderByPlacedAtDescIdDesc(room.getId()).stream()
+                .map(this::toBidRecordResponse)
+                .toList();
     }
 
     @Transactional
@@ -338,7 +386,6 @@ public class AuctionService {
             throw new DuplicateResourceException("Participant name '" + name + "' is already taken in room " + room.getRoomCode());
         }
 
-        // Security rule: budget always comes from room configuration, never from the client.
         Participant participant = Participant.builder()
                 .room(room)
                 .user(user)
@@ -355,6 +402,7 @@ public class AuctionService {
                 room.getRoomCode(),
                 null,
                 response,
+                null,
                 null,
                 saved.getName() + " joined the auction room",
                 Instant.now()
@@ -383,6 +431,7 @@ public class AuctionService {
                 .name(request.name().trim())
                 .categoryOrRole(request.categoryOrRole().trim())
                 .description(trimToNull(request.description()))
+                .imageUrl(trimToNull(request.imageUrl()))
                 .basePrice(normalizeAmount(request.basePrice()))
                 .status(ItemStatus.UPCOMING)
                 .queueOrder(nextOrder)
@@ -395,6 +444,7 @@ public class AuctionService {
                 "ITEM_ADDED",
                 room.getRoomCode(),
                 response,
+                null,
                 null,
                 null,
                 saved.getName() + " added to the auction queue",
@@ -426,6 +476,7 @@ public class AuctionService {
         item.setName(request.name().trim());
         item.setCategoryOrRole(request.categoryOrRole().trim());
         item.setDescription(trimToNull(request.description()));
+        item.setImageUrl(trimToNull(request.imageUrl()));
         item.setBasePrice(normalizeAmount(request.basePrice()));
 
         AuctionItem saved = itemRepository.saveAndFlush(item);
@@ -435,6 +486,7 @@ public class AuctionService {
                 "ITEM_UPDATED",
                 room.getRoomCode(),
                 response,
+                null,
                 null,
                 null,
                 saved.getName() + " updated by host",
@@ -474,6 +526,7 @@ public class AuctionService {
                 removedDto,
                 null,
                 null,
+                null,
                 removedDto.name() + " removed from the queue",
                 Instant.now()
         ));
@@ -484,38 +537,62 @@ public class AuctionService {
         AuctionRoom room = findRoomByCode(roomCode);
         assertHostPermission(room, currentUser, hostToken);
         assertRoomNotCompleted(room);
-
-        itemRepository.findFirstByRoomIdAndStatus(room.getId(), ItemStatus.LIVE)
-                .ifPresent(live -> {
-                    throw new IllegalStateException(
-                            "Item '" + live.getName() + "' is currently LIVE. Hammer it before starting the next item."
-                    );
-                });
+        assertNoLiveItem(room);
 
         AuctionItem nextItem = itemRepository
                 .findFirstByRoomIdAndStatusOrderByQueueOrderAscIdAsc(room.getId(), ItemStatus.UPCOMING)
                 .orElseThrow(() -> new ResourceNotFoundException("No upcoming items left in room " + room.getRoomCode()));
 
-        nextItem.setStatus(ItemStatus.LIVE);
-        AuctionItem saved = itemRepository.saveAndFlush(nextItem);
+        return activateItem(room, nextItem);
+    }
 
-        if (room.getStatus() == RoomStatus.UPCOMING) {
-            room.setStatus(RoomStatus.LIVE);
-            roomRepository.save(room);
+    @Transactional
+    public AuctionItemResponse selectItemForStage(
+            String roomCode,
+            Long itemId,
+            String hostToken,
+            CustomUserDetails currentUser
+    ) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertHostPermission(room, currentUser, hostToken);
+        assertRoomNotCompleted(room);
+        assertNoLiveItem(room);
+
+        AuctionItem item = itemRepository.findByIdAndRoomId(itemId, room.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Item " + itemId + " not found in room " + room.getRoomCode()));
+
+        if (item.getStatus() != ItemStatus.UPCOMING) {
+            throw new InvalidRequestException("Only UPCOMING items can be selected for live auction");
         }
 
-        AuctionItemResponse response = toItemResponse(saved);
-        broadcast(room.getRoomCode(), new AuctionEvent(
-                "ITEM_LIVE",
-                room.getRoomCode(),
-                response,
-                null,
-                List.of(),
-                saved.getName() + " is now LIVE for bidding (base price " + saved.getBasePrice() + ")",
-                Instant.now()
-        ));
+        return activateItem(room, item);
+    }
 
-        return response;
+    @Transactional(readOnly = true)
+    public TimerSnapshot startTimer(String roomCode, String hostToken, CustomUserDetails currentUser) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertHostPermission(room, currentUser, hostToken);
+        assertRoomNotCompleted(room);
+
+        AuctionItem liveItem = itemRepository.findFirstByRoomIdAndStatus(room.getId(), ItemStatus.LIVE)
+                .orElseThrow(() -> new InvalidRequestException("Start an item before starting the countdown timer"));
+
+        return timerService.startTimer(room.getRoomCode(), liveItem.getId());
+    }
+
+    @Transactional(readOnly = true)
+    public TimerSnapshot pauseTimer(String roomCode, String hostToken, CustomUserDetails currentUser) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertHostPermission(room, currentUser, hostToken);
+        return timerService.pauseTimer(room.getRoomCode());
+    }
+
+    @Transactional(readOnly = true)
+    public TimerSnapshot resumeTimer(String roomCode, String hostToken, CustomUserDetails currentUser) {
+        AuctionRoom room = findRoomByCode(roomCode);
+        assertHostPermission(room, currentUser, hostToken);
+        assertRoomNotCompleted(room);
+        return timerService.resumeTimer(room.getRoomCode());
     }
 
     @Transactional
@@ -527,63 +604,26 @@ public class AuctionService {
         AuctionItem liveItem = itemRepository.findFirstByRoomIdAndStatus(room.getId(), ItemStatus.LIVE)
                 .orElseThrow(() -> new ResourceNotFoundException("No active LIVE item in room " + room.getRoomCode()));
 
-        List<BidRecordResponse> recentBids = bidRecordRepository
-                .findTop20ByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(room.getId(), liveItem.getId())
-                .stream()
-                .map(this::toBidRecordResponse)
-                .toList();
+        timerService.stopTimer(room.getRoomCode());
+        return finalizeItemSafely(room, liveItem);
+    }
 
-        if (liveItem.getLeadingParticipant() != null && liveItem.getCurrentBid() != null) {
-            Participant winner = participantRepository
-                    .findByIdAndRoomId(liveItem.getLeadingParticipant().getId(), room.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Winning participant not found"));
-
-            BigDecimal winningAmount = liveItem.getCurrentBid();
-            if (winner.getRemainingBudget().compareTo(winningAmount) < 0) {
-                throw new InsufficientBudgetException(
-                        winner.getName() + " no longer has sufficient budget to cover " + winningAmount
-                );
-            }
-
-            winner.setRemainingBudget(winner.getRemainingBudget().subtract(winningAmount));
-            Participant updatedWinner = participantRepository.saveAndFlush(winner);
-
-            liveItem.setStatus(ItemStatus.SOLD);
-            liveItem.setWinner(updatedWinner);
-            liveItem.setSoldPrice(winningAmount);
-            AuctionItem savedItem = itemRepository.saveAndFlush(liveItem);
-
-            AuctionItemResponse itemResponse = toItemResponse(savedItem);
-            ParticipantResponse winnerResponse = toParticipantResponse(updatedWinner);
-
-            broadcast(room.getRoomCode(), new AuctionEvent(
-                    "ITEM_SOLD",
-                    room.getRoomCode(),
-                    itemResponse,
-                    winnerResponse,
-                    recentBids,
-                    savedItem.getName() + " SOLD to " + updatedWinner.getName() + " for " + winningAmount,
-                    Instant.now()
-            ));
-
-            return itemResponse;
+    @Transactional
+    public void autoFinalizeExpiredItem(String roomCode, Long itemId) {
+        Optional<AuctionRoom> roomOpt = roomRepository.findByRoomCodeIgnoreCase(roomCode);
+        if (roomOpt.isEmpty()) {
+            return;
         }
-
-        liveItem.setStatus(ItemStatus.UNSOLD);
-        AuctionItem savedItem = itemRepository.saveAndFlush(liveItem);
-        AuctionItemResponse itemResponse = toItemResponse(savedItem);
-
-        broadcast(room.getRoomCode(), new AuctionEvent(
-                "ITEM_UNSOLD",
-                room.getRoomCode(),
-                itemResponse,
-                null,
-                recentBids,
-                savedItem.getName() + " went UNSOLD",
-                Instant.now()
-        ));
-
-        return itemResponse;
+        AuctionRoom room = roomOpt.get();
+        if (room.getStatus() == RoomStatus.COMPLETED) {
+            return;
+        }
+        Optional<AuctionItem> itemOpt = itemRepository.findByIdAndRoomId(itemId, room.getId());
+        if (itemOpt.isEmpty() || itemOpt.get().getStatus() != ItemStatus.LIVE) {
+            // Already finalized manually by host — idempotent guard prevents double deduction
+            return;
+        }
+        finalizeItemSafely(room, itemOpt.get());
     }
 
     @Transactional
@@ -591,6 +631,13 @@ public class AuctionService {
         User user = requireUser(currentUser);
         AuctionRoom room = findRoomByCode(roomCode);
         assertRoomNotCompleted(room);
+
+        if (timerService.isExpired(room.getRoomCode())) {
+            throw new InvalidBidException("Auction timer has expired. No further bids are accepted.");
+        }
+        if (timerService.isPaused(room.getRoomCode())) {
+            throw new InvalidBidException("Auction timer is paused. Wait for the host to resume bidding.");
+        }
 
         AuctionItem item = itemRepository.findByIdAndRoomId(request.itemId(), room.getId())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -603,7 +650,7 @@ public class AuctionService {
             );
         }
 
-        // Security rule: derive participant strictly from authenticated JWT user, never from request body.
+        // Security rule: derive participant strictly from authenticated JWT user, never from client body
         Participant participant = participantRepository.findByRoomIdAndUserId(room.getId(), user.getId())
                 .orElseThrow(() -> new UnauthorizedHostException(
                         "You must join room " + room.getRoomCode() + " as a participant before placing bids"
@@ -638,7 +685,7 @@ public class AuctionService {
             );
         }
 
-        // Flush immediately so JPA @Version optimistic locking catches concurrent race conditions
+        // Flush immediately so JPA @Version optimistic locking rejects concurrent stale bids
         item.setCurrentBid(bidAmount);
         item.setLeadingParticipant(participant);
         AuctionItem updatedItem = itemRepository.saveAndFlush(item);
@@ -651,6 +698,9 @@ public class AuctionService {
                 .placedAt(Instant.now())
                 .build();
         BidRecord savedBid = bidRecordRepository.saveAndFlush(bidRecord);
+
+        // Reset server-controlled 30s countdown timer on every valid accepted bid
+        TimerSnapshot timerSnapshot = timerService.resetOnBid(room.getRoomCode(), updatedItem.getId());
 
         List<BidRecordResponse> recentBids = bidRecordRepository
                 .findTop20ByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(room.getId(), updatedItem.getId())
@@ -668,6 +718,7 @@ public class AuctionService {
                 itemResponse,
                 participantResponse,
                 recentBids,
+                timerSnapshot,
                 participant.getName() + " bid " + bidAmount + " on " + updatedItem.getName(),
                 Instant.now()
         ));
@@ -675,7 +726,6 @@ public class AuctionService {
         return bidResponse;
     }
 
-    // Internal helper used solely by DataSeeder at startup
     @Transactional
     public void seedParticipantForRoom(String roomCode, User user, String teamName) {
         AuctionRoom room = findRoomByCode(roomCode);
@@ -689,6 +739,108 @@ public class AuctionService {
                 .initialBudget(room.getDefaultBudgetPerParticipant())
                 .remainingBudget(room.getDefaultBudgetPerParticipant())
                 .build());
+    }
+
+    private AuctionItemResponse activateItem(AuctionRoom room, AuctionItem item) {
+        item.setStatus(ItemStatus.LIVE);
+        AuctionItem saved = itemRepository.saveAndFlush(item);
+
+        if (room.getStatus() == RoomStatus.UPCOMING) {
+            room.setStatus(RoomStatus.LIVE);
+            roomRepository.save(room);
+        }
+
+        TimerSnapshot timerSnapshot = timerService.initializeReady(room.getRoomCode(), saved.getId());
+        AuctionItemResponse response = toItemResponse(saved);
+
+        broadcast(room.getRoomCode(), new AuctionEvent(
+                "ITEM_LIVE",
+                room.getRoomCode(),
+                response,
+                null,
+                List.of(),
+                timerSnapshot,
+                saved.getName() + " is now LIVE for bidding (base price " + saved.getBasePrice() + ")",
+                Instant.now()
+        ));
+
+        return response;
+    }
+
+    private AuctionItemResponse finalizeItemSafely(AuctionRoom room, AuctionItem liveItem) {
+        if (liveItem.getStatus() != ItemStatus.LIVE) {
+            return toItemResponse(liveItem);
+        }
+
+        List<BidRecordResponse> recentBids = bidRecordRepository
+                .findTop20ByRoomIdAndItemIdOrderByPlacedAtDescIdDesc(room.getId(), liveItem.getId())
+                .stream()
+                .map(this::toBidRecordResponse)
+                .toList();
+
+        if (liveItem.getLeadingParticipant() != null && liveItem.getCurrentBid() != null) {
+            Participant winner = participantRepository
+                    .findByIdAndRoomId(liveItem.getLeadingParticipant().getId(), room.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Winning participant not found"));
+
+            BigDecimal winningAmount = liveItem.getCurrentBid();
+            if (winner.getRemainingBudget().compareTo(winningAmount) < 0) {
+                throw new InsufficientBudgetException(
+                        winner.getName() + " no longer has sufficient budget to cover " + winningAmount
+                );
+            }
+
+            // Deduct budget atomically exactly once inside the same @Transactional boundary
+            winner.setRemainingBudget(winner.getRemainingBudget().subtract(winningAmount));
+            Participant updatedWinner = participantRepository.saveAndFlush(winner);
+
+            liveItem.setStatus(ItemStatus.SOLD);
+            liveItem.setWinner(updatedWinner);
+            liveItem.setSoldPrice(winningAmount);
+            AuctionItem savedItem = itemRepository.saveAndFlush(liveItem);
+
+            AuctionItemResponse itemResponse = toItemResponse(savedItem);
+            ParticipantResponse winnerResponse = toParticipantResponse(updatedWinner);
+
+            broadcast(room.getRoomCode(), new AuctionEvent(
+                    "ITEM_SOLD",
+                    room.getRoomCode(),
+                    itemResponse,
+                    winnerResponse,
+                    recentBids,
+                    new TimerSnapshot(savedItem.getId(), timerService.getDefaultDurationSeconds(), 0, false, false),
+                    savedItem.getName() + " SOLD to " + updatedWinner.getName() + " for " + winningAmount,
+                    Instant.now()
+            ));
+
+            return itemResponse;
+        }
+
+        liveItem.setStatus(ItemStatus.UNSOLD);
+        AuctionItem savedItem = itemRepository.saveAndFlush(liveItem);
+        AuctionItemResponse itemResponse = toItemResponse(savedItem);
+
+        broadcast(room.getRoomCode(), new AuctionEvent(
+                "ITEM_UNSOLD",
+                room.getRoomCode(),
+                itemResponse,
+                null,
+                recentBids,
+                new TimerSnapshot(savedItem.getId(), timerService.getDefaultDurationSeconds(), 0, false, false),
+                savedItem.getName() + " went UNSOLD",
+                Instant.now()
+        ));
+
+        return itemResponse;
+    }
+
+    private void assertNoLiveItem(AuctionRoom room) {
+        itemRepository.findFirstByRoomIdAndStatus(room.getId(), ItemStatus.LIVE)
+                .ifPresent(live -> {
+                    throw new IllegalStateException(
+                            "Item '" + live.getName() + "' is currently LIVE. End or hammer it before starting the next item."
+                    );
+                });
     }
 
     private AuctionRoom findRoomByCode(String roomCode) {
@@ -849,6 +1001,7 @@ public class AuctionService {
                 item.getName(),
                 item.getCategoryOrRole(),
                 item.getDescription(),
+                item.getImageUrl(),
                 item.getBasePrice(),
                 item.getCurrentBid(),
                 item.getSoldPrice(),
@@ -874,10 +1027,5 @@ public class AuctionService {
                 bid.getBidAmount(),
                 bid.getPlacedAt()
         );
-    }
-
-    @Transactional(readOnly = true)
-    public Optional<AuctionRoom> findEntityByCode(String roomCode) {
-        return roomRepository.findByRoomCodeIgnoreCase(roomCode);
     }
 }

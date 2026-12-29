@@ -11,6 +11,7 @@ import com.aura.aurabid.dto.JoinRoomRequest;
 import com.aura.aurabid.dto.ParticipantResponse;
 import com.aura.aurabid.dto.PlaceBidRequest;
 import com.aura.aurabid.dto.RoomStateResponse;
+import com.aura.aurabid.dto.TimerSnapshot;
 import com.aura.aurabid.dto.UpdateItemRequest;
 import com.aura.aurabid.dto.UpdateRoomRequest;
 import com.aura.aurabid.entity.RoomStatus;
@@ -42,7 +43,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/auctions")
 @RequiredArgsConstructor
-@Tag(name = "Auction Rooms", description = "Multi-room auction management, host controls, joining, and live bidding")
+@Tag(name = "Auction Rooms", description = "Multi-room auction management, timer controls, item CRUD, bid history, and live bidding")
 public class AuctionController {
 
     private final AuctionService auctionService;
@@ -60,7 +61,7 @@ public class AuctionController {
     @PostMapping
     @PreAuthorize("hasAnyRole('HOST', 'ADMIN')")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
-    @Operation(summary = "Create an auction room (HOST/ADMIN)", description = "Returns roomCode, secure hostToken (shown once), and invitationCode if private.")
+    @Operation(summary = "Create an auction room (HOST/ADMIN)")
     public ResponseEntity<CreateRoomResponse> createRoom(
             @Valid @RequestBody CreateRoomRequest request,
             @AuthenticationPrincipal CustomUserDetails currentUser
@@ -69,7 +70,7 @@ public class AuctionController {
     }
 
     @GetMapping("/{roomCode}")
-    @Operation(summary = "Get full room state snapshot", description = "Private rooms require membership, host/admin role, or X-Invite-Code header.")
+    @Operation(summary = "Get full room state snapshot including live timer")
     public ResponseEntity<RoomStateResponse> getRoomState(
             @PathVariable String roomCode,
             @RequestHeader(value = "X-Invite-Code", required = false) String inviteCode,
@@ -112,6 +113,16 @@ public class AuctionController {
         return ResponseEntity.status(HttpStatus.CREATED).body(auctionService.joinRoom(roomCode, request, currentUser));
     }
 
+    @GetMapping("/{roomCode}/items")
+    @Operation(summary = "List all items in a room")
+    public ResponseEntity<List<AuctionItemResponse>> listItems(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Invite-Code", required = false) String inviteCode,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.listRoomItems(roomCode, inviteCode, currentUser));
+    }
+
     @PostMapping("/{roomCode}/items")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
     @Operation(summary = "Add an item to the room queue (room creator or ADMIN)")
@@ -150,6 +161,39 @@ public class AuctionController {
         return ResponseEntity.ok(Map.of("message", "Item removed successfully"));
     }
 
+    @PostMapping("/{roomCode}/items/{itemId}/select")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
+    @Operation(summary = "Select a specific UPCOMING item to put LIVE on stage (room creator or ADMIN)")
+    public ResponseEntity<AuctionItemResponse> selectItemForStage(
+            @PathVariable String roomCode,
+            @PathVariable Long itemId,
+            @RequestHeader(value = "X-Host-Token", required = false) String hostToken,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.selectItemForStage(roomCode, itemId, hostToken, currentUser));
+    }
+
+    @GetMapping("/{roomCode}/items/{itemId}/bids")
+    @Operation(summary = "Get bid history for a specific item")
+    public ResponseEntity<List<BidRecordResponse>> getItemBidHistory(
+            @PathVariable String roomCode,
+            @PathVariable Long itemId,
+            @RequestHeader(value = "X-Invite-Code", required = false) String inviteCode,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.getItemBidHistory(roomCode, itemId, inviteCode, currentUser));
+    }
+
+    @GetMapping("/{roomCode}/bids")
+    @Operation(summary = "Get full bid history for a room")
+    public ResponseEntity<List<BidRecordResponse>> getRoomBidHistory(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Invite-Code", required = false) String inviteCode,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.getRoomBidHistory(roomCode, inviteCode, currentUser));
+    }
+
     @PostMapping("/{roomCode}/next-item")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
     @Operation(summary = "Move next UPCOMING item to LIVE (room creator or ADMIN)")
@@ -161,9 +205,42 @@ public class AuctionController {
         return ResponseEntity.ok(auctionService.startNextItem(roomCode, hostToken, currentUser));
     }
 
+    @PostMapping("/{roomCode}/timer/start")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
+    @Operation(summary = "Start the 30-second countdown timer (room creator or ADMIN)")
+    public ResponseEntity<TimerSnapshot> startTimer(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String hostToken,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.startTimer(roomCode, hostToken, currentUser));
+    }
+
+    @PostMapping("/{roomCode}/timer/pause")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
+    @Operation(summary = "Pause the live countdown timer (room creator or ADMIN)")
+    public ResponseEntity<TimerSnapshot> pauseTimer(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String hostToken,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.pauseTimer(roomCode, hostToken, currentUser));
+    }
+
+    @PostMapping("/{roomCode}/timer/resume")
+    @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
+    @Operation(summary = "Resume the paused countdown timer (room creator or ADMIN)")
+    public ResponseEntity<TimerSnapshot> resumeTimer(
+            @PathVariable String roomCode,
+            @RequestHeader(value = "X-Host-Token", required = false) String hostToken,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.resumeTimer(roomCode, hostToken, currentUser));
+    }
+
     @PostMapping("/{roomCode}/hammer")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
-    @Operation(summary = "Hammer the active LIVE item SOLD or UNSOLD (room creator or ADMIN)")
+    @Operation(summary = "End current live item (SOLD if leading bidder exists, else UNSOLD)")
     public ResponseEntity<AuctionItemResponse> hammerCurrentItem(
             @PathVariable String roomCode,
             @RequestHeader(value = "X-Host-Token", required = false) String hostToken,
@@ -174,7 +251,7 @@ public class AuctionController {
 
     @PostMapping("/{roomCode}/bid")
     @SecurityRequirement(name = OpenApiConfig.BEARER_SCHEME)
-    @Operation(summary = "Place a live bid on the active item (authenticated room participant)")
+    @Operation(summary = "Place a live bid on the active item (resets timer to 30s)")
     public ResponseEntity<BidRecordResponse> placeBid(
             @PathVariable String roomCode,
             @Valid @RequestBody PlaceBidRequest request,

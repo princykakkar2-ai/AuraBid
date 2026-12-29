@@ -20,8 +20,8 @@ const App = () => {
 
   return (
     <div className="App">
-      <SocketContextProvider>
-        <UserContextProvider>
+      <UserContextProvider>
+        <SocketContextProvider>
           <Router>
             <Navbar searchQuery={searchQuery} setSearchQuery={setSearchQuery} />
             <div className="content">
@@ -92,8 +92,8 @@ const App = () => {
             </div>
             <Footer />
           </Router>
-        </UserContextProvider>
-      </SocketContextProvider>
+        </SocketContextProvider>
+      </UserContextProvider>
     </div>
   );
 };

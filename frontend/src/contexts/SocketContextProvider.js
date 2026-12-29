@@ -1,6 +1,7 @@
-import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Client } from '@stomp/stompjs';
 import SockJS from 'sockjs-client';
+import { UserContext } from './UserContextProvider';
 
 export const SocketContext = createContext();
 
@@ -18,71 +19,95 @@ const getSockJsEndpoint = () => {
 };
 
 const SocketContextProvider = ({ children }) => {
-  const [isConnected, setIsConnected] = useState(false);
+  const { token } = useContext(UserContext);
+  const [connectionStatus, setConnectionStatus] = useState('DISCONNECTED');
   const clientRef = useRef(null);
   const activeSubsRef = useRef(new Map());
   const pendingHandlersRef = useRef(new Map());
+  const errorHandlersRef = useRef(new Set());
+  const errorSubRef = useRef(null);
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'test' || typeof window === 'undefined') {
       return undefined;
     }
 
+    setConnectionStatus('CONNECTING');
+    const connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
     const client = new Client({
       webSocketFactory: () => new SockJS(getSockJsEndpoint()),
-      reconnectDelay: 4000,
+      connectHeaders,
+      reconnectDelay: 3500,
       heartbeatIncoming: 10000,
       heartbeatOutgoing: 10000,
       debug: () => {}
     });
 
-    client.onConnect = () => {
-      setIsConnected(true);
-      // Resubscribe any room listeners registered before connect or across reconnects
-      pendingHandlersRef.current.forEach((handlers, roomCode) => {
-        if (!activeSubsRef.current.has(roomCode) && handlers.size > 0) {
-          const sub = client.subscribe(`/topic/auction/${roomCode}`, (message) => {
-            try {
-              const event = JSON.parse(message.body);
-              const set = pendingHandlersRef.current.get(roomCode);
-              if (set) {
-                set.forEach((fn) => fn(event));
-              }
-            } catch {
-              // Ignore malformed frames
-            }
-          });
-          activeSubsRef.current.set(roomCode, sub);
+    const activeSubs = activeSubsRef.current;
+
+    const attachRoomSub = (roomCode) => {
+      if (!client.connected || activeSubs.has(roomCode)) return;
+      const sub = client.subscribe(`/topic/auction/${roomCode}`, (message) => {
+        try {
+          const event = JSON.parse(message.body);
+          const set = pendingHandlersRef.current.get(roomCode);
+          if (set) {
+            set.forEach((fn) => fn(event));
+          }
+        } catch {
+          // Ignore malformed JSON frames
         }
       });
+      activeSubs.set(roomCode, sub);
+    };
+
+    client.onConnect = () => {
+      setConnectionStatus('CONNECTED');
+      pendingHandlersRef.current.forEach((handlers, roomCode) => {
+        if (handlers.size > 0) {
+          attachRoomSub(roomCode);
+        }
+      });
+      if (token) {
+        errorSubRef.current = client.subscribe('/user/queue/errors', (message) => {
+          try {
+            const payload = JSON.parse(message.body);
+            errorHandlersRef.current.forEach((fn) => fn(payload));
+          } catch {
+            // Ignore malformed error frames
+          }
+        });
+      }
     };
 
     client.onWebSocketClose = () => {
-      setIsConnected(false);
-      activeSubsRef.current.clear();
+      activeSubs.clear();
+      errorSubRef.current = null;
+      setConnectionStatus('RECONNECTING');
     };
 
     client.onStompError = () => {
-      setIsConnected(false);
+      setConnectionStatus('DISCONNECTED');
     };
 
     clientRef.current = client;
-    const activeSubs = activeSubsRef.current;
     client.activate();
 
     return () => {
       activeSubs.forEach((sub) => {
-        try {
-          sub.unsubscribe();
-        } catch {
-          // Ignore teardown errors
-        }
+        try { sub.unsubscribe(); } catch { /* ignore */ }
       });
       activeSubs.clear();
+      if (errorSubRef.current) {
+        try { errorSubRef.current.unsubscribe(); } catch { /* ignore */ }
+        errorSubRef.current = null;
+      }
       clientRef.current = null;
       client.deactivate();
+      setConnectionStatus('DISCONNECTED');
     };
-  }, []);
+  }, [token]);
 
   const subscribeRoom = useCallback((roomCode, onEvent) => {
     if (!roomCode || typeof onEvent !== 'function') {
@@ -107,7 +132,7 @@ const SocketContextProvider = ({ children }) => {
             set.forEach((fn) => fn(event));
           }
         } catch {
-          // Ignore malformed frames
+          // Ignore malformed JSON frames
         }
       });
       activeSubsRef.current.set(normalized, sub);
@@ -121,11 +146,7 @@ const SocketContextProvider = ({ children }) => {
           pendingHandlersRef.current.delete(normalized);
           const sub = activeSubsRef.current.get(normalized);
           if (sub) {
-            try {
-              sub.unsubscribe();
-            } catch {
-              // Ignore teardown errors
-            }
+            try { sub.unsubscribe(); } catch { /* ignore */ }
             activeSubsRef.current.delete(normalized);
           }
         }
@@ -133,10 +154,29 @@ const SocketContextProvider = ({ children }) => {
     };
   }, []);
 
+  const subscribeErrors = useCallback((onError) => {
+    if (typeof onError !== 'function') return () => {};
+    errorHandlersRef.current.add(onError);
+    return () => errorHandlersRef.current.delete(onError);
+  }, []);
+
+  const publish = useCallback((destination, payload = {}) => {
+    const client = clientRef.current;
+    if (!client || !client.connected) return false;
+    client.publish({
+      destination,
+      body: JSON.stringify(payload)
+    });
+    return true;
+  }, []);
+
   const values = useMemo(() => ({
-    isConnected,
-    subscribeRoom
-  }), [isConnected, subscribeRoom]);
+    isConnected: connectionStatus === 'CONNECTED',
+    connectionStatus,
+    subscribeRoom,
+    subscribeErrors,
+    publish
+  }), [connectionStatus, subscribeRoom, subscribeErrors, publish]);
 
   return (
     <SocketContext value={values}>
