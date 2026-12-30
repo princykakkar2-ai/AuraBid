@@ -10,6 +10,7 @@ public record AuctionRoomSummaryResponse(
         String roomCode,
         String title,
         String description,
+        String category,
         BigDecimal defaultBudgetPerParticipant,
         Long hostId,
         String hostName,
@@ -20,6 +21,7 @@ public record AuctionRoomSummaryResponse(
         long liveItems,
         long upcomingItems,
         long soldItems,
+        long bidCount,
         Instant createdAt,
         Instant updatedAt
 ) {

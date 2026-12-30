@@ -63,7 +63,19 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/auctions", "/api/auctions/*").permitAll()
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/auctions",
+                                "/api/auctions/discover",
+                                "/api/auctions/categories",
+                                "/api/auctions/*",
+                                "/api/auctions/*/items",
+                                "/api/auctions/*/bids",
+                                "/api/auctions/*/items/*/bids",
+                                "/api/auctions/*/chat",
+                                "/api/leaderboard",
+                                "/api/users/*/public",
+                                "/api/users/*/avatar"
+                        ).permitAll()
                         .requestMatchers("/ws/**", "/h2-console/**").permitAll()
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

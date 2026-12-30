@@ -9,6 +9,8 @@ import BidPanel from './BidPanel';
 import BidHistory from './BidHistory';
 import HostControls from './HostControls';
 import AuctionResults from './AuctionResults';
+import AutoBidPanel from './AutoBidPanel';
+import LiveChatPanel from './LiveChatPanel';
 
 const formatMoney = (value) =>
   (Number(value) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -40,6 +42,7 @@ const LiveAuctionRoom = () => {
   const [editRoomDesc, setEditRoomDesc] = useState('');
   const [notice, setNotice] = useState(null); // { type: 'success' | 'warning' | 'danger' | 'info', text }
   const [busy, setBusy] = useState(false);
+  const [isWatched, setIsWatched] = useState(false);
 
   const myParticipantIdRef = useRef(null);
   const prevLeaderIdRef = useRef(null);
@@ -222,6 +225,47 @@ const LiveAuctionRoom = () => {
     }
   };
 
+  useEffect(() => {
+    if (!isAuthenticated || !roomCode) {
+      setIsWatched(false);
+      return;
+    }
+    authFetch('/api/watchlist')
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => setIsWatched(Array.isArray(list) && list.some((w) => w.roomCode === roomCode)))
+      .catch(() => {});
+  }, [isAuthenticated, roomCode, authFetch]);
+
+  const toggleWatchlist = async () => {
+    if (!isAuthenticated) {
+      showNotice('warning', 'Sign in to add rooms to your watchlist.');
+      return;
+    }
+    const res = await authFetch(`/api/watchlist/${encodeURIComponent(roomCode)}`, {
+      method: isWatched ? 'DELETE' : 'POST'
+    });
+    if (res.ok) {
+      setIsWatched((v) => !v);
+      showNotice('success', isWatched ? 'Removed from watchlist.' : 'Added to your watchlist!');
+    }
+  };
+
+  const downloadPdfReport = async () => {
+    const res = await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/report/pdf`);
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      showNotice('danger', body.message || 'Could not generate PDF report');
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `aurabid-report-${roomCode}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const callHostEndpoint = async (path, method = 'POST', bodyObj = null, okMsg = '') => {
     setBusy(true);
     try {
@@ -327,6 +371,16 @@ const LiveAuctionRoom = () => {
         </div>
 
         <div className="d-flex gap-2 flex-wrap">
+          {isAuthenticated && (
+            <button type="button" className="ipl-btn-ghost" onClick={toggleWatchlist}>
+              {isWatched ? '★ Watching' : '☆ Watch Room'}
+            </button>
+          )}
+          {isHost && isCompleted && (
+            <button type="button" className="ipl-btn-gold" onClick={downloadPdfReport}>
+              Download PDF Report
+            </button>
+          )}
           {isHost && !isCompleted && (
             <button type="button" className="ipl-btn-ghost" onClick={() => setEditingRoom((v) => !v)}>
               {editingRoom ? 'Cancel Edit' : 'Edit Room'}
@@ -392,6 +446,13 @@ const LiveAuctionRoom = () => {
                   busy={busy}
                   onPlaceBid={handlePlaceBid}
                 />
+                {!isCompleted && (
+                  <AutoBidPanel
+                    roomCode={roomCode}
+                    item={room.activeItem}
+                    myParticipant={myParticipant}
+                  />
+                )}
               </>
             ) : (
               <div className="py-5 text-center">
@@ -518,6 +579,7 @@ const LiveAuctionRoom = () => {
           </div>
 
           <BidHistory bids={room.recentBids} />
+          <LiveChatPanel roomCode={roomCode} isHost={isHost} />
         </Col>
       </Row>
     </Container>

@@ -2,46 +2,89 @@ import React, { useContext, useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Container, Row, Col } from 'reactstrap';
 import { UserContext } from '../contexts/UserContextProvider';
+import { ThemeContext } from '../contexts/ThemeContextProvider';
 
 const ProfilePage = () => {
-  const { user, logout, authFetch, hasRole } = useContext(UserContext);
+  const { user, logout, authFetch, hasRole, refreshProfile } = useContext(UserContext);
+  const { theme, setTheme } = useContext(ThemeContext);
   const navigate = useNavigate();
 
-  const [adminUsers, setAdminUsers] = useState([]);
-  const [adminMsg, setAdminMsg] = useState('');
-  const [adminErr, setAdminErr] = useState('');
+  const [profile, setProfile] = useState(null);
+  const [fullName, setFullName] = useState('');
+  const [bio, setBio] = useState('');
+  const [isPublicProfile, setIsPublicProfile] = useState(true);
+  const [notifyOutbid, setNotifyOutbid] = useState(true);
+  const [notifyRoomStart, setNotifyRoomStart] = useState(true);
+  const [notifyWon, setNotifyWon] = useState(true);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
 
-  const loadAdminUsers = useCallback(async () => {
-    if (!hasRole('ADMIN')) return;
-    setAdminErr('');
+  const loadProfile = useCallback(async () => {
     try {
-      const res = await authFetch('/api/admin/users');
-      if (!res.ok) throw new Error('Unable to load user directory');
-      setAdminUsers(await res.json());
-    } catch (err) {
-      setAdminErr(err.message);
+      const res = await authFetch('/api/users/me/profile');
+      if (res.ok) {
+        const data = await res.json();
+        setProfile(data);
+        setFullName(data.fullName || '');
+        setBio(data.bio || '');
+        setIsPublicProfile(Boolean(data.isPublicProfile));
+        setNotifyOutbid(Boolean(data.notifyOutbid));
+        setNotifyRoomStart(Boolean(data.notifyRoomStart));
+        setNotifyWon(Boolean(data.notifyWon));
+        if (data.themePreference) setTheme(data.themePreference);
+      }
+    } catch {
+      // Ignore transient error
     }
-  }, [authFetch, hasRole]);
+  }, [authFetch, setTheme]);
 
   useEffect(() => {
-    loadAdminUsers();
-  }, [loadAdminUsers]);
+    loadProfile();
+  }, [loadProfile]);
 
-  const handleRoleChange = async (userId, nextRole) => {
-    setAdminMsg('');
-    setAdminErr('');
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setMsg('');
+    setErr('');
     try {
-      const res = await authFetch(`/api/admin/users/${userId}/role`, {
+      const res = await authFetch('/api/users/me/profile', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: nextRole })
+        body: JSON.stringify({
+          fullName,
+          bio,
+          isPublicProfile,
+          notifyOutbid,
+          notifyRoomStart,
+          notifyWon,
+          themePreference: theme
+        })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Role update failed');
-      setAdminUsers((prev) => prev.map((u) => (u.id === userId ? data : u)));
-      setAdminMsg(`Updated ${data.fullName} to ${data.role}.`);
-    } catch (err) {
-      setAdminErr(err.message);
+      if (!res.ok) throw new Error(data.message || 'Update failed');
+      setProfile(data);
+      setMsg('Profile preferences saved.');
+      refreshProfile();
+    } catch (error) {
+      setErr(error.message);
+    }
+  };
+
+  const handleAvatarUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMsg('');
+    setErr('');
+    const formData = new FormData();
+    formData.append('file', file);
+    try {
+      const res = await authFetch('/api/users/me/avatar', { method: 'POST', body: formData });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || 'Avatar upload failed');
+      setMsg('Profile picture updated!');
+      loadProfile();
+    } catch (error) {
+      setErr(error.message);
     }
   };
 
@@ -56,95 +99,71 @@ const ProfilePage = () => {
     <Container className="my-4 px-3">
       <Row className="g-4">
         <Col lg="5">
-          <div className="ipl-stage-card p-4">
-            <span className="ipl-badge-role mb-2">{user.role}</span>
-            <h1 className="ipl-player-name" style={{ fontSize: '2.1rem' }}>{user.fullName}</h1>
-            <p style={{ color: '#A3B3CE', fontSize: '0.92rem' }}>{user.email}</p>
-            <hr className="ipl-divider my-3" />
+          <div className="ipl-stage-card p-4 text-center">
+            {profile?.hasAvatar && (
+              <img
+                src={`${profile.avatarUrl}?t=${Date.now()}`}
+                alt={user.fullName}
+                style={{ width: 92, height: 92, borderRadius: '50%', objectFit: 'cover', border: '3px solid #FFD700', marginBottom: 12 }}
+              />
+            )}
+            <div className="mb-2"><span className="ipl-badge-role">{user.role}</span></div>
+            <h1 className="ipl-player-name" style={{ fontSize: '2rem' }}>{profile?.fullName || user.fullName}</h1>
+            <p className="small" style={{ color: '#A3B3CE' }}>{user.email}</p>
 
-            <div className="small d-flex flex-column gap-2 mb-4" style={{ color: '#CBD5E1' }}>
-              <div>User ID: <strong className="text-white">#{user.id}</strong></div>
-              <div>Role: <strong style={{ color: '#FFD700' }}>{user.role}</strong></div>
-              <div>
-                Joined:{' '}
-                <strong className="text-white">
-                  {user.createdAt ? new Date(user.createdAt).toLocaleString() : '—'}
-                </strong>
-              </div>
+            <label className="ipl-btn-ghost d-inline-block mb-3" style={{ cursor: 'pointer' }}>
+              Upload Avatar (PNG/JPG/WEBP)
+              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={handleAvatarUpload} />
+            </label>
+
+            <div className="d-flex justify-content-center flex-wrap gap-2 mb-3">
+              {(profile?.achievements || []).map((a) => (
+                <span key={a} className="badge bg-warning text-dark">{a}</span>
+              ))}
             </div>
 
-            <div className="d-flex flex-wrap gap-2">
-              {hasRole('HOST', 'ADMIN') && (
-                <Link to="/host/dashboard" className="ipl-btn-gold text-decoration-none">
-                  Host Dashboard
-                </Link>
+            <div className="d-flex flex-wrap justify-content-center gap-2">
+              {hasRole('ADMIN') && (
+                <Link to="/admin" className="ipl-btn-gold text-decoration-none">Admin Dashboard</Link>
               )}
-              <Link to="/participant/dashboard" className="ipl-btn-ghost text-decoration-none">
-                Participant Dashboard
-              </Link>
-              <button type="button" className="btn btn-outline-danger btn-sm" onClick={handleLogout}>
-                Sign Out
-              </button>
+              {hasRole('HOST', 'ADMIN') && (
+                <Link to="/analytics" className="ipl-btn-ghost text-decoration-none">Analytics</Link>
+              )}
+              <button type="button" className="btn btn-outline-danger btn-sm" onClick={handleLogout}>Sign Out</button>
             </div>
           </div>
         </Col>
 
         <Col lg="7">
-          {hasRole('ADMIN') ? (
-            <div className="ipl-panel p-4">
-              <div className="d-flex justify-content-between align-items-center mb-3">
-                <h4 className="ipl-display fw-bold mb-0" style={{ color: '#FFD700' }}>
-                  Admin · User Role Management
-                </h4>
-                <button type="button" className="ipl-btn-ghost" onClick={loadAdminUsers}>
-                  Refresh
-                </button>
+          <div className="ipl-panel p-4">
+            <h4 className="ipl-display fw-bold mb-3" style={{ color: '#FFD700' }}>Edit Profile &amp; Preferences</h4>
+            {msg && <div className="alert alert-success py-2 small">{msg}</div>}
+            {err && <div className="alert alert-danger py-2 small">{err}</div>}
+            <form onSubmit={handleSave}>
+              <div className="mb-3">
+                <label className="ipl-label">Display Name</label>
+                <input className="form-control ipl-input" value={fullName} onChange={(e) => setFullName(e.target.value)} required />
               </div>
-              {adminMsg && <div className="alert alert-success py-2 small">{adminMsg}</div>}
-              {adminErr && <div className="alert alert-danger py-2 small">{adminErr}</div>}
-              <div style={{ overflowX: 'auto' }}>
-                <table className="table table-dark table-borderless align-middle mb-0" style={{ background: 'transparent' }}>
-                  <thead>
-                    <tr style={{ borderBottom: '1px solid #243356', color: '#FFD700' }}>
-                      <th>Name</th>
-                      <th>Email</th>
-                      <th>Role</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {adminUsers.map((u) => (
-                      <tr key={u.id} style={{ borderBottom: '1px solid #1E293B' }}>
-                        <td className="fw-semibold">{u.fullName}</td>
-                        <td style={{ color: '#A3B3CE', fontSize: '0.84rem' }}>{u.email}</td>
-                        <td>
-                          <select
-                            className="form-select form-select-sm ipl-input"
-                            style={{ width: '150px' }}
-                            value={u.role}
-                            onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                          >
-                            <option value="PARTICIPANT" style={{ background: '#0A1128' }}>PARTICIPANT</option>
-                            <option value="HOST" style={{ background: '#0A1128' }}>HOST</option>
-                            <option value="ADMIN" style={{ background: '#0A1128' }}>ADMIN</option>
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="mb-3">
+                <label className="ipl-label">Bio</label>
+                <textarea rows="2" className="form-control ipl-input" maxLength={400} value={bio} onChange={(e) => setBio(e.target.value)} />
               </div>
-            </div>
-          ) : (
-            <div className="ipl-panel p-4">
-              <h4 className="ipl-display fw-bold mb-2" style={{ color: '#FFD700' }}>Account Security</h4>
-              <ul className="mb-0 small d-flex flex-column gap-2" style={{ color: '#CBD5E1' }}>
-                <li>Passwords are stored exclusively as <strong>BCrypt</strong> hashes.</li>
-                <li>Authentication uses signed, expiring <strong>JWT Bearer tokens</strong>.</li>
-                <li>Signing out revokes your active token server-side so it cannot be reused.</li>
-                <li>Need HOST privileges to create rooms? Contact an administrator to promote your account.</li>
-              </ul>
-            </div>
-          )}
+              <div className="mb-3">
+                <label className="ipl-label">Theme</label>
+                <select className="form-select ipl-input" value={theme} onChange={(e) => setTheme(e.target.value)}>
+                  <option value="dark" style={{ background: '#0A1128' }}>Dark Mode</option>
+                  <option value="light" style={{ background: '#0A1128' }}>Light Mode</option>
+                </select>
+              </div>
+              <div className="d-flex flex-column gap-2 mb-4 small" style={{ color: '#CBD5E1' }}>
+                <label><input type="checkbox" className="form-check-input me-2" checked={isPublicProfile} onChange={(e) => setIsPublicProfile(e.target.checked)} />Public profile visible on leaderboard</label>
+                <label><input type="checkbox" className="form-check-input me-2" checked={notifyOutbid} onChange={(e) => setNotifyOutbid(e.target.checked)} />Notify me when outbid</label>
+                <label><input type="checkbox" className="form-check-input me-2" checked={notifyRoomStart} onChange={(e) => setNotifyRoomStart(e.target.checked)} />Notify me when watched rooms start</label>
+                <label><input type="checkbox" className="form-check-input me-2" checked={notifyWon} onChange={(e) => setNotifyWon(e.target.checked)} />Notify me when I win an item</label>
+              </div>
+              <button type="submit" className="ipl-btn-gold">Save Changes</button>
+            </form>
+          </div>
         </Col>
       </Row>
     </Container>

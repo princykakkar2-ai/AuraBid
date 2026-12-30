@@ -15,6 +15,9 @@ public record UpdateRoomRequest(
         @Size(max = 500, message = "Description must be at most 500 characters")
         String description,
 
+        @Size(max = 60, message = "Category must be at most 60 characters")
+        String category,
+
         @Positive(message = "Default budget must be positive")
         @DecimalMin(value = "0.01", message = "Default budget must be at least 0.01")
         BigDecimal defaultBudgetPerParticipant,

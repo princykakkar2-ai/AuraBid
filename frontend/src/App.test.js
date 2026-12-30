@@ -7,6 +7,13 @@ describe('Aurabid Priority 1 frontend & IPL demo', () => {
     localStorage.clear();
     window.history.pushState({}, '', '/');
     global.fetch = jest.fn((url) => {
+      if (String(url).includes('/api/auctions/categories')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve(['Cricket'])
+        });
+      }
       if (String(url).includes('/api/auctions/IPL-2026')) {
         return Promise.resolve({
           ok: true,
@@ -137,5 +144,50 @@ describe('Aurabid Priority 1 frontend & IPL demo', () => {
     expect(screen.getByText('Mumbai Titans')).toBeInTheDocument();
     expect(screen.getByText('Rishabh Pant')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Hammer/i })).not.toBeInTheDocument();
+  });
+
+  test('toggles and persists light/dark theme preference', async () => {
+    render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+
+    const toggleBtn = await screen.findByRole('button', { name: /Toggle light or dark theme/i });
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(localStorage.getItem('aurabid_theme')).toBe('light');
+
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(localStorage.getItem('aurabid_theme')).toBe('dark');
+  });
+
+  test('renders leaderboard page with privacy disclaimer', async () => {
+    global.fetch = jest.fn(() =>
+      Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            period: 'all',
+            disclaimer: 'Total Winning Bid Value represents gross purchase amounts, not profit or earnings.',
+            mostItemsWon: [],
+            highestWinningBidValue: [],
+            mostActiveParticipants: [],
+            mostSuccessfulHosts: []
+          })
+      })
+    );
+    window.history.pushState({}, '', '/leaderboard');
+
+    render(
+      <React.StrictMode>
+        <App />
+      </React.StrictMode>
+    );
+
+    expect(await screen.findByText('Auction Leaderboard')).toBeInTheDocument();
+    expect(await screen.findByText(/gross purchase amounts, not profit or earnings/i)).toBeInTheDocument();
   });
 });

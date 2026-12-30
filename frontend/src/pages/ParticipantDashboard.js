@@ -8,21 +8,21 @@ const formatMoney = (value) =>
 
 const ParticipantDashboard = () => {
   const { authFetch, user } = useContext(UserContext);
-  const [memberships, setMemberships] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadMemberships = useCallback(async (signal) => {
+  const loadDashboard = useCallback(async (signal) => {
     setLoading(true);
     setError('');
     try {
-      const res = await authFetch('/api/users/me/participations', { signal });
+      const res = await authFetch('/api/dashboard', { signal });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Could not load joined rooms');
-      setMemberships(Array.isArray(data) ? data : []);
+      if (!res.ok) throw new Error(data.message || 'Could not load dashboard');
+      setDashboard(data);
     } catch (err) {
       if (err && err.name === 'AbortError') return;
-      setError(err.message || 'Failed to load joined rooms');
+      setError(err.message);
     } finally {
       if (!signal || !signal.aborted) setLoading(false);
     }
@@ -30,81 +30,123 @@ const ParticipantDashboard = () => {
 
   useEffect(() => {
     const controller = new AbortController();
-    loadMemberships(controller.signal);
+    loadDashboard(controller.signal);
     return () => controller.abort();
-  }, [loadMemberships]);
+  }, [loadDashboard]);
+
+  const removeWatch = async (roomCode) => {
+    const res = await authFetch(`/api/watchlist/${encodeURIComponent(roomCode)}`, { method: 'DELETE' });
+    if (res.ok) loadDashboard();
+  };
+
+  if (loading) return <Container className="my-5 text-center"><div className="spinner-border text-warning" /></Container>;
+  if (error) return <Container className="my-4"><div className="alert alert-danger">{error}</div></Container>;
 
   return (
     <Container fluid="xl" className="my-4 px-3 px-md-4">
-      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 pb-3" style={{ borderBottom: '1px solid #243356' }}>
+      <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4 pb-2" style={{ borderBottom: '1px solid #243356' }}>
         <div>
-          <span className="ipl-badge-role mb-1">Bidder Dashboard</span>
-          <h1 className="ipl-player-name" style={{ fontSize: '2.2rem' }}>
-            {user?.fullName}&apos;s Joined Rooms
-          </h1>
-          <p className="mb-0" style={{ color: '#A3B3CE', fontSize: '0.9rem' }}>
-            Track your remaining budget and jump back into live auction rooms.
-          </p>
+          <span className="ipl-badge-role mb-1">{dashboard.role} DASHBOARD</span>
+          <h1 className="ipl-player-name" style={{ fontSize: '2.1rem' }}>Welcome, {user?.fullName}</h1>
         </div>
         <div className="d-flex gap-2 flex-wrap">
           <Link to="/" className="ipl-btn-gold text-decoration-none">Explore Rooms</Link>
-          <Link to="/demo/ipl" className="ipl-btn-ghost text-decoration-none">IPL Demo</Link>
+          <Link to="/notifications" className="ipl-btn-ghost text-decoration-none">
+            Notifications ({dashboard.unreadNotifications || 0})
+          </Link>
         </div>
       </div>
 
-      {loading && (
-        <div className="ipl-panel p-5 text-center" style={{ color: '#A3B3CE' }}>
-          <div className="spinner-border text-warning mb-2" role="status" />
-          <div>Loading your participations...</div>
-        </div>
-      )}
+      {/* KPI Strip */}
+      <Row className="g-3 mb-4">
+        {[
+          { label: 'Joined', value: dashboard.totalAuctionsJoined, color: '#F8FAFC' },
+          { label: 'Hosted', value: dashboard.totalAuctionsHosted, color: '#38BDF8' },
+          { label: 'Items Won', value: dashboard.itemsWon, color: '#10B981' },
+          { label: 'Total Spent', value: formatMoney(dashboard.totalSpent), color: '#F97316' },
+          { label: 'Remaining Budget', value: formatMoney(dashboard.remainingBudget), color: '#FFD700' },
+          { label: 'Unread Alerts', value: dashboard.unreadNotifications, color: '#A78BFA' }
+        ].map((k) => (
+          <Col lg="2" md="4" xs="6" key={k.label}>
+            <div className="ipl-panel p-3 text-center h-100">
+              <span className="ipl-stat-label">{k.label}</span>
+              <div className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.5rem', color: k.color }}>{k.value}</div>
+            </div>
+          </Col>
+        ))}
+      </Row>
 
-      {!loading && error && <div className="alert alert-danger">{error}</div>}
+      <Row className="g-3">
+        <Col lg="7">
+          <div className="ipl-panel p-3 mb-3">
+            <h5 className="ipl-display fw-bold mb-3" style={{ color: '#FFD700' }}>Joined Auction Rooms</h5>
+            {(dashboard.participations || []).length === 0 ? (
+              <p className="small text-secondary mb-0">No rooms joined yet.</p>
+            ) : (
+              <Row className="g-2">
+                {dashboard.participations.map((m) => (
+                  <Col md="6" key={m.participantId}>
+                    <Card className="ipl-player-card h-100">
+                      <CardBody className="p-3">
+                        <div className="d-flex justify-content-between mb-1">
+                          <span className="fw-bold text-warning">{m.roomCode}</span>
+                          <span className="badge bg-secondary">{m.roomStatus}</span>
+                        </div>
+                        <div className="text-white fw-semibold mb-1">{m.roomTitle}</div>
+                        <div className="small text-secondary mb-2">As {m.participantName} · Budget: {formatMoney(m.remainingBudget)}</div>
+                        <Link to={`/room/${encodeURIComponent(m.roomCode)}`} className="ipl-btn-gold text-decoration-none d-inline-block">Enter →</Link>
+                      </CardBody>
+                    </Card>
+                  </Col>
+                ))}
+              </Row>
+            )}
+          </div>
 
-      {!loading && !error && memberships.length === 0 && (
-        <div className="ipl-panel p-5 text-center">
-          <h4 className="ipl-display fw-bold text-white mb-2">You haven&apos;t joined any rooms yet</h4>
-          <p style={{ color: '#A3B3CE' }}>Explore public rooms or enter an invitation code to join a private room.</p>
-          <Link to="/" className="ipl-btn-gold text-decoration-none d-inline-block mt-2">
-            Browse Auction Rooms
-          </Link>
-        </div>
-      )}
-
-      {!loading && !error && memberships.length > 0 && (
-        <Row className="g-3">
-          {memberships.map((m) => (
-            <Col xl="4" md="6" key={m.participantId}>
-              <Card className="ipl-player-card h-100">
-                <CardBody className="p-4 d-flex flex-column justify-content-between">
-                  <div>
-                    <div className="d-flex justify-content-between align-items-center mb-2">
-                      <span className="ipl-display fw-bold" style={{ color: '#FFD700' }}>{m.roomCode}</span>
-                      <span className="ipl-badge-role" style={{ fontSize: '0.66rem' }}>{m.roomStatus}</span>
+          <div className="ipl-panel p-3">
+            <h5 className="ipl-display fw-bold mb-3" style={{ color: '#FFD700' }}>Saved Watchlist ({(dashboard.watchlist || []).length})</h5>
+            {(dashboard.watchlist || []).length === 0 ? (
+              <p className="small text-secondary mb-0">Save auctions from the Explore page to track them here.</p>
+            ) : (
+              <div className="d-flex flex-column gap-2">
+                {dashboard.watchlist.map((w) => (
+                  <div key={w.id} className="p-2 px-3 rounded d-flex justify-content-between align-items-center" style={{ background: 'rgba(6,11,26,0.6)', border: '1px solid #243356' }}>
+                    <div>
+                      <div className="text-white fw-semibold">{w.title} <span className="small text-warning">({w.roomCode})</span></div>
+                      <div className="small text-secondary">{w.category} · {w.status}</div>
                     </div>
-                    <h4 className="ipl-display fw-bold text-white mb-1">{m.roomTitle}</h4>
-                    <p className="small mb-3" style={{ color: '#A3B3CE' }}>
-                      Registered as <strong className="text-white">{m.participantName}</strong>
-                    </p>
-                    <div className="p-3 rounded mb-3" style={{ background: 'rgba(6, 11, 26, 0.75)', border: '1px solid #243356' }}>
-                      <span className="ipl-stat-label" style={{ fontSize: '0.62rem' }}>Remaining Budget</span>
-                      <div className="ipl-display fw-bold ipl-tabular" style={{ fontSize: '1.45rem', color: '#FFD700' }}>
-                        {formatMoney(m.remainingBudget)}
-                        <span className="small ms-2" style={{ color: '#6C7FA0', fontSize: '0.82rem' }}>
-                          / {formatMoney(m.initialBudget)}
-                        </span>
-                      </div>
+                    <div className="d-flex gap-2">
+                      <Link to={`/room/${encodeURIComponent(w.roomCode)}`} className="ipl-btn-ghost text-decoration-none">Open</Link>
+                      <button type="button" className="btn btn-outline-danger btn-sm" onClick={() => removeWatch(w.roomCode)}>Remove</button>
                     </div>
                   </div>
-                  <Link to={`/room/${encodeURIComponent(m.roomCode)}`} className="ipl-btn-gold text-decoration-none text-center">
-                    Enter Room →
-                  </Link>
-                </CardBody>
-              </Card>
-            </Col>
-          ))}
-        </Row>
-      )}
+                ))}
+              </div>
+            )}
+          </div>
+        </Col>
+
+        <Col lg="5">
+          <div className="ipl-panel p-3">
+            <h5 className="ipl-display fw-bold mb-3" style={{ color: '#FFD700' }}>Recent Bid Activity</h5>
+            {(dashboard.recentActivity || []).length === 0 ? (
+              <p className="small text-secondary mb-0">No recent bid activity.</p>
+            ) : (
+              <div className="d-flex flex-column gap-2">
+                {dashboard.recentActivity.map((b) => (
+                  <div key={b.id} className="p-2 px-3 rounded d-flex justify-content-between align-items-center" style={{ background: 'rgba(6,11,26,0.6)', border: '1px solid #243356' }}>
+                    <div>
+                      <div className="text-white small fw-semibold">{b.itemName}</div>
+                      <div style={{ color: '#6C7FA0', fontSize: '0.7rem' }}>{new Date(b.placedAt).toLocaleString()}</div>
+                    </div>
+                    <strong className="text-warning">{formatMoney(b.bidAmount)}</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Col>
+      </Row>
     </Container>
   );
 };

@@ -9,6 +9,7 @@ const CreateAd = () => {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [category, setCategory] = useState('Cricket');
   const [defaultBudget, setDefaultBudget] = useState('100.00');
   const [roomCode, setRoomCode] = useState('');
   const [isPrivate, setIsPrivate] = useState(false);
@@ -37,6 +38,7 @@ const CreateAd = () => {
         body: JSON.stringify({
           title: title.trim(),
           description: description.trim() || undefined,
+          category: category.trim() || 'General',
           defaultBudgetPerParticipant: budgetNum,
           roomCode: roomCode.trim() || undefined,
           isPrivate,
@@ -150,6 +152,18 @@ const CreateAd = () => {
                   onChange={(e) => setDescription(e.target.value)}
                 />
                 {fieldErrors.description && <div className="invalid-feedback">{fieldErrors.description}</div>}
+              </div>
+
+              <div className="mb-3">
+                <label className="ipl-label" htmlFor="room-cat">Category</label>
+                <input
+                  id="room-cat"
+                  type="text"
+                  className="form-control ipl-input"
+                  placeholder="Cricket, Art, Collectibles, Tech..."
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                />
               </div>
 
               <Row className="g-3 mb-3">

@@ -60,6 +60,10 @@ public class AuctionRoom {
     @Column(length = 500)
     private String description;
 
+    @Column(nullable = false, length = 60)
+    @Builder.Default
+    private String category = "General";
+
     @Column(name = "default_budget_per_participant", nullable = false, precision = 15, scale = 2)
     private BigDecimal defaultBudgetPerParticipant;
 

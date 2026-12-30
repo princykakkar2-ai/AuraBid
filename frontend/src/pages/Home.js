@@ -14,9 +14,21 @@ const Home = ({ searchQuery = '' }) => {
 
   const [rooms, setRooms] = useState([]);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [categories, setCategories] = useState([]);
+  const [sortBy, setSortBy] = useState('newest');
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [joinCode, setJoinCode] = useState('');
+
+  useEffect(() => {
+    fetch('/api/auctions/categories')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => setCategories(Array.isArray(data) ? data.filter((c) => typeof c === 'string') : []))
+      .catch(() => {});
+  }, []);
 
   const loadRooms = useCallback(async (signal) => {
     setLoading(true);
@@ -25,16 +37,25 @@ const Home = ({ searchQuery = '' }) => {
       const params = new URLSearchParams();
       if (searchQuery.trim()) params.set('search', searchQuery.trim());
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      const qs = params.toString();
+      if (categoryFilter) params.set('category', categoryFilter);
+      params.set('sort', sortBy);
+      params.set('page', String(page));
+      params.set('size', '9');
       const headers = {};
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const response = await fetch(`/api/auctions${qs ? `?${qs}` : ''}`, { headers, signal });
+      const response = await fetch(`/api/auctions/discover?${params.toString()}`, { headers, signal });
       if (!response.ok) {
         throw new Error(`Backend responded with HTTP ${response.status}`);
       }
       const data = await response.json();
-      setRooms(Array.isArray(data) ? data : []);
+      if (Array.isArray(data)) {
+        setRooms(data);
+        setTotalPages(1);
+      } else {
+        setRooms(Array.isArray(data.content) ? data.content : []);
+        setTotalPages(Number(data.totalPages) || 0);
+      }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
       setRooms([]);
@@ -44,7 +65,7 @@ const Home = ({ searchQuery = '' }) => {
         setLoading(false);
       }
     }
-  }, [searchQuery, statusFilter, token]);
+  }, [searchQuery, statusFilter, categoryFilter, sortBy, page, token]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -122,7 +143,7 @@ const Home = ({ searchQuery = '' }) => {
         </Row>
       </div>
 
-      {/* Status Filter Bar */}
+      {/* Status, Category & Sort Bar */}
       <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div className="d-flex flex-wrap gap-2">
           {STATUS_FILTERS.map((st) => (
@@ -130,15 +151,35 @@ const Home = ({ searchQuery = '' }) => {
               key={st}
               type="button"
               className={`ipl-filter-chip ${statusFilter === st ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter(st)}
+              onClick={() => { setStatusFilter(st); setPage(0); }}
             >
               {st}
             </button>
           ))}
         </div>
-        <span style={{ color: '#6C7FA0', fontSize: '0.84rem' }}>
-          {rooms.length} room{rooms.length === 1 ? '' : 's'} found
-        </span>
+        <div className="d-flex flex-wrap gap-2 align-items-center">
+          <select
+            className="form-select form-select-sm ipl-input"
+            style={{ width: '150px' }}
+            value={categoryFilter}
+            onChange={(e) => { setCategoryFilter(e.target.value); setPage(0); }}
+          >
+            <option value="" style={{ background: '#0A1128' }}>All Categories</option>
+            {categories.map((c) => (
+              <option key={c} value={c} style={{ background: '#0A1128' }}>{c}</option>
+            ))}
+          </select>
+          <select
+            className="form-select form-select-sm ipl-input"
+            style={{ width: '140px' }}
+            value={sortBy}
+            onChange={(e) => { setSortBy(e.target.value); setPage(0); }}
+          >
+            <option value="newest" style={{ background: '#0A1128' }}>Newest</option>
+            <option value="oldest" style={{ background: '#0A1128' }}>Oldest</option>
+            <option value="active" style={{ background: '#0A1128' }}>Most Active</option>
+          </select>
+        </div>
       </div>
 
       {loading && (
@@ -269,6 +310,20 @@ const Home = ({ searchQuery = '' }) => {
             </Col>
           ))}
         </Row>
+      )}
+
+      {!loading && !error && totalPages > 1 && (
+        <div className="d-flex justify-content-center align-items-center gap-2 mt-4">
+          <button type="button" className="ipl-btn-ghost" disabled={page <= 0} onClick={() => setPage((p) => p - 1)}>
+            ← Prev
+          </button>
+          <span className="small" style={{ color: '#A3B3CE' }}>
+            Page {page + 1} of {totalPages}
+          </span>
+          <button type="button" className="ipl-btn-ghost" disabled={page + 1 >= totalPages} onClick={() => setPage((p) => p + 1)}>
+            Next →
+          </button>
+        </div>
       )}
     </Container>
   );

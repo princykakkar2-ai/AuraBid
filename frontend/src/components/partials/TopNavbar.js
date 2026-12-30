@@ -1,17 +1,31 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Container, Navbar, NavbarToggler, Nav, NavItem } from 'reactstrap';
 import { SocketContext } from '../../contexts/SocketContextProvider';
 import { UserContext } from '../../contexts/UserContextProvider';
+import { ThemeContext } from '../../contexts/ThemeContextProvider';
 
 const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
   const { isConnected } = useContext(SocketContext);
-  const { isAuthenticated, user, hasRole, logout } = useContext(UserContext);
+  const { isAuthenticated, user, hasRole, logout, authFetch } = useContext(UserContext);
+  const { isLight, toggleTheme } = useContext(ThemeContext);
   const navigate = useNavigate();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const toggle = () => setIsOpen((prev) => !prev);
   const closeMenu = () => setIsOpen(false);
+
+  useEffect(() => {
+    if (!isAuthenticated || process.env.NODE_ENV === 'test') {
+      setUnread(0);
+      return;
+    }
+    authFetch('/api/notifications/unread-count')
+      .then((res) => (res.ok ? res.json() : { unreadCount: 0 }))
+      .then((data) => setUnread(Number(data.unreadCount) || 0))
+      .catch(() => {});
+  }, [isAuthenticated, authFetch]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -52,11 +66,12 @@ const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
           <NavbarToggler onClick={toggle} style={{ borderColor: '#243356' }} aria-label="Toggle navigation" />
           <div className={`collapse navbar-collapse ${isOpen ? 'show' : ''}`}>
             <Nav className="ms-auto align-items-lg-center gap-2 mt-3 mt-lg-0" navbar>
-              <form className="d-flex me-lg-2" onSubmit={handleSearchSubmit}>
+              <form className="d-flex me-lg-1" onSubmit={handleSearchSubmit}>
                 <input
                   className="form-control ipl-search-input"
+                  style={{ maxWidth: '185px' }}
                   type="search"
-                  placeholder="Search rooms or code..."
+                  placeholder="Search rooms..."
                   aria-label="Search auction rooms"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery && setSearchQuery(e.target.value)}
@@ -64,33 +79,29 @@ const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
                 />
               </form>
 
-              <NavItem>
-                <Link className="ipl-nav-link d-inline-block" to="/" onClick={closeMenu}>
-                  Explore
-                </Link>
-              </NavItem>
+              <NavItem><Link className="ipl-nav-link d-inline-block" to="/" onClick={closeMenu}>Explore</Link></NavItem>
+              <NavItem><Link className="ipl-nav-link d-inline-block" to="/leaderboard" onClick={closeMenu}>Leaderboard</Link></NavItem>
 
               {isAuthenticated && (
-                <NavItem>
-                  <Link className="ipl-nav-link d-inline-block" to="/participant/dashboard" onClick={closeMenu}>
-                    My Bids
-                  </Link>
-                </NavItem>
+                <>
+                  <NavItem><Link className="ipl-nav-link d-inline-block" to="/participant/dashboard" onClick={closeMenu}>Dashboard</Link></NavItem>
+                  <NavItem>
+                    <Link className="ipl-nav-link d-inline-block" to="/notifications" onClick={closeMenu}>
+                      Alerts {unread > 0 && <span className="badge bg-danger ms-1">{unread}</span>}
+                    </Link>
+                  </NavItem>
+                </>
               )}
 
               {isAuthenticated && hasRole('HOST', 'ADMIN') && (
                 <>
-                  <NavItem>
-                    <Link className="ipl-nav-link d-inline-block" to="/host/dashboard" onClick={closeMenu}>
-                      Host
-                    </Link>
-                  </NavItem>
-                  <NavItem>
-                    <Link className="ipl-nav-link d-inline-block" to="/newauction" onClick={closeMenu}>
-                      Create Room
-                    </Link>
-                  </NavItem>
+                  <NavItem><Link className="ipl-nav-link d-inline-block" to="/host/dashboard" onClick={closeMenu}>Host</Link></NavItem>
+                  <NavItem><Link className="ipl-nav-link d-inline-block" to="/analytics" onClick={closeMenu}>Analytics</Link></NavItem>
                 </>
+              )}
+
+              {isAuthenticated && hasRole('ADMIN') && (
+                <NavItem><Link className="ipl-nav-link d-inline-block" to="/admin" onClick={closeMenu}>Admin</Link></NavItem>
               )}
 
               <NavItem>
@@ -98,29 +109,27 @@ const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
                   className="ipl-nav-link d-inline-block"
                   to="/demo/ipl"
                   onClick={closeMenu}
-                  style={{
-                    color: '#FFD700',
-                    border: '1px solid rgba(255, 215, 0, 0.45)',
-                    borderRadius: '0.35rem',
-                    padding: '0.32rem 0.65rem'
-                  }}
+                  style={{ color: '#FFD700', border: '1px solid rgba(255, 215, 0, 0.45)', borderRadius: '0.35rem', padding: '0.28rem 0.6rem' }}
                 >
                   IPL Demo
                 </Link>
               </NavItem>
 
+              <NavItem>
+                <button
+                  type="button"
+                  className="btn btn-outline-light btn-sm"
+                  aria-label="Toggle light or dark theme"
+                  onClick={toggleTheme}
+                >
+                  {isLight ? 'Dark' : 'Light'}
+                </button>
+              </NavItem>
+
               {!isAuthenticated ? (
                 <>
-                  <NavItem>
-                    <Link className="ipl-nav-link d-inline-block" to="/register" onClick={closeMenu}>
-                      Register
-                    </Link>
-                  </NavItem>
-                  <NavItem>
-                    <Link className="ipl-nav-link ipl-nav-cta d-inline-block" to="/login" onClick={closeMenu}>
-                      Sign In
-                    </Link>
-                  </NavItem>
+                  <NavItem><Link className="ipl-nav-link d-inline-block" to="/register" onClick={closeMenu}>Register</Link></NavItem>
+                  <NavItem><Link className="ipl-nav-link ipl-nav-cta d-inline-block" to="/login" onClick={closeMenu}>Sign In</Link></NavItem>
                 </>
               ) : (
                 <div className="d-flex align-items-center gap-2">
@@ -128,22 +137,12 @@ const TopNavbar = ({ searchQuery = '', setSearchQuery }) => {
                     to="/profile"
                     onClick={closeMenu}
                     className="px-2 py-1 rounded ipl-display text-decoration-none"
-                    style={{
-                      fontSize: '0.8rem',
-                      fontWeight: 700,
-                      color: '#FFD700',
-                      background: 'rgba(255, 215, 0, 0.12)',
-                      border: '1px solid rgba(255, 215, 0, 0.35)'
-                    }}
+                    style={{ fontSize: '0.76rem', fontWeight: 700, color: '#FFD700', background: 'rgba(255,215,0,0.12)', border: '1px solid rgba(255,215,0,0.35)' }}
                   >
-                    {user?.fullName} ({user?.role})
+                    {user?.fullName}
                   </Link>
                   <NavItem>
-                    <button
-                      type="button"
-                      className="ipl-nav-link btn btn-link text-decoration-none p-0"
-                      onClick={handleLogout}
-                    >
+                    <button type="button" className="ipl-nav-link btn btn-link text-decoration-none p-0" onClick={handleLogout}>
                       Logout
                     </button>
                   </NavItem>

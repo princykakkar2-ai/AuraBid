@@ -29,6 +29,52 @@
   --ipl-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
+/* Light Mode Theme Overrides */
+html[data-theme='light'],
+html[data-theme='light'] body {
+  background-color: #F1F5F9 !important;
+  color: #0F172A !important;
+}
+
+html[data-theme='light'] .App {
+  background: linear-gradient(180deg, #F8FAFC 0%, #E2E8F0 100%) !important;
+}
+
+html[data-theme='light'] .ipl-navbar-wrap {
+  background: rgba(15, 23, 42, 0.96);
+}
+
+html[data-theme='light'] .ipl-panel,
+html[data-theme='light'] .ipl-stage-card,
+html[data-theme='light'] .ipl-player-card {
+  background: #FFFFFF !important;
+  border-color: #CBD5E1 !important;
+  color: #0F172A !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .ipl-player-name,
+html[data-theme='light'] .ipl-panel h1,
+html[data-theme='light'] .ipl-panel h2,
+html[data-theme='light'] .ipl-panel h3,
+html[data-theme='light'] .ipl-panel h4,
+html[data-theme='light'] .ipl-panel h5,
+html[data-theme='light'] .ipl-panel .text-white,
+html[data-theme='light'] .ipl-stage-card .text-white {
+  color: #0F172A !important;
+}
+
+html[data-theme='light'] .ipl-input {
+  background: #F8FAFC !important;
+  color: #0F172A !important;
+  border-color: #94A3B8 !important;
+}
+
+html[data-theme='light'] .ipl-leader-row {
+  background: #F8FAFC !important;
+  border-color: #CBD5E1 !important;
+}
+
 * {
   margin: 0;
   padding: 0;

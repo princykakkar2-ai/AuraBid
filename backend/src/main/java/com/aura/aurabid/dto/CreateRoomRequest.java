@@ -17,6 +17,9 @@ public record CreateRoomRequest(
         @Size(max = 500, message = "Description must be at most 500 characters")
         String description,
 
+        @Size(max = 60, message = "Category must be at most 60 characters")
+        String category,
+
         @NotNull(message = "Default budget per participant is required")
         @Positive(message = "Default budget must be positive")
         @DecimalMin(value = "0.01", message = "Default budget must be at least 0.01")
@@ -31,4 +34,14 @@ public record CreateRoomRequest(
         @Size(max = 32, message = "Invitation code must be at most 32 characters")
         String invitationCode
 ) {
+    public CreateRoomRequest(
+            String title,
+            String description,
+            BigDecimal defaultBudgetPerParticipant,
+            String roomCode,
+            Boolean isPrivate,
+            String invitationCode
+    ) {
+        this(title, description, "General", defaultBudgetPerParticipant, roomCode, isPrivate, invitationCode);
+    }
 }

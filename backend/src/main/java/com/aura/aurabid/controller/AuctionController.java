@@ -8,6 +8,7 @@ import com.aura.aurabid.dto.BidRecordResponse;
 import com.aura.aurabid.dto.CreateRoomRequest;
 import com.aura.aurabid.dto.CreateRoomResponse;
 import com.aura.aurabid.dto.JoinRoomRequest;
+import com.aura.aurabid.dto.PagedResponse;
 import com.aura.aurabid.dto.ParticipantResponse;
 import com.aura.aurabid.dto.PlaceBidRequest;
 import com.aura.aurabid.dto.RoomStateResponse;
@@ -56,6 +57,26 @@ public class AuctionController {
             @AuthenticationPrincipal CustomUserDetails currentUser
     ) {
         return ResponseEntity.ok(auctionService.listRooms(search, status, currentUser));
+    }
+
+    @GetMapping("/discover")
+    @Operation(summary = "Paginated auction discovery with search, status, category, and sorting")
+    public ResponseEntity<PagedResponse<AuctionRoomSummaryResponse>> discoverRooms(
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "status", required = false) RoomStatus status,
+            @RequestParam(value = "category", required = false) String category,
+            @RequestParam(value = "sort", defaultValue = "newest") String sort,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "9") int size,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ResponseEntity.ok(auctionService.discoverRooms(search, status, category, sort, page, size, currentUser));
+    }
+
+    @GetMapping("/categories")
+    @Operation(summary = "List distinct auction room categories")
+    public ResponseEntity<List<String>> listCategories() {
+        return ResponseEntity.ok(auctionService.listCategories());
     }
 
     @PostMapping

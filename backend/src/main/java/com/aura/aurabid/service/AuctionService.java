@@ -9,6 +9,7 @@ import com.aura.aurabid.dto.CreateRoomRequest;
 import com.aura.aurabid.dto.CreateRoomResponse;
 import com.aura.aurabid.dto.JoinRoomRequest;
 import com.aura.aurabid.dto.MyParticipationResponse;
+import com.aura.aurabid.dto.PagedResponse;
 import com.aura.aurabid.dto.ParticipantResponse;
 import com.aura.aurabid.dto.PlaceBidRequest;
 import com.aura.aurabid.dto.RoomStateResponse;
@@ -19,6 +20,7 @@ import com.aura.aurabid.entity.AuctionItem;
 import com.aura.aurabid.entity.AuctionRoom;
 import com.aura.aurabid.entity.BidRecord;
 import com.aura.aurabid.entity.ItemStatus;
+import com.aura.aurabid.entity.NotificationType;
 import com.aura.aurabid.entity.Participant;
 import com.aura.aurabid.entity.Role;
 import com.aura.aurabid.entity.RoomStatus;
@@ -40,6 +42,10 @@ import com.aura.aurabid.security.TokenHashUtil;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -67,7 +73,13 @@ public class AuctionService {
     private final BidRecordRepository bidRecordRepository;
     private final UserRepository userRepository;
     private final AuctionTimerService timerService;
+    private final NotificationService notificationService;
+    private final WatchlistService watchlistService;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    @Lazy
+    private AutoBidService autoBidService;
 
     @PostConstruct
     void initTimerCallback() {
@@ -81,6 +93,40 @@ public class AuctionService {
                 .filter(room -> canDiscoverRoom(room, currentUser))
                 .map(this::toRoomSummary)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<AuctionRoomSummaryResponse> discoverRooms(
+            String search,
+            RoomStatus status,
+            String category,
+            String sort,
+            int page,
+            int size,
+            CustomUserDetails currentUser
+    ) {
+        int safePage = Math.max(0, page);
+        int safeSize = Math.max(1, Math.min(size, 50));
+        Sort sorting = switch (sort != null ? sort.toLowerCase(Locale.ROOT) : "newest") {
+            case "oldest" -> Sort.by(Sort.Direction.ASC, "createdAt");
+            case "active", "most_active" -> Sort.by(Sort.Direction.DESC, "updatedAt");
+            default -> Sort.by(Sort.Direction.DESC, "createdAt");
+        };
+
+        Long userId = currentUser != null ? currentUser.getId() : null;
+        Page<AuctionRoomSummaryResponse> p = roomRepository.discoverRooms(
+                search != null && !search.isBlank() ? search.trim() : null,
+                status,
+                category != null && !category.isBlank() ? category.trim() : null,
+                userId,
+                PageRequest.of(safePage, safeSize, sorting)
+        ).map(this::toRoomSummary);
+        return PagedResponse.from(p);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> listCategories() {
+        return roomRepository.findDistinctCategories();
     }
 
     @Transactional(readOnly = true)
@@ -130,6 +176,7 @@ public class AuctionService {
                 .roomCode(roomCode)
                 .title(request.title().trim())
                 .description(trimToNull(request.description()))
+                .category(request.category() != null && !request.category().isBlank() ? request.category().trim() : "General")
                 .defaultBudgetPerParticipant(normalizeAmount(request.defaultBudgetPerParticipant()))
                 .host(host)
                 .hostName(host.getFullName())
@@ -147,6 +194,7 @@ public class AuctionService {
                 saved.getRoomCode(),
                 saved.getTitle(),
                 saved.getDescription(),
+                saved.getCategory(),
                 saved.getDefaultBudgetPerParticipant(),
                 host.getId(),
                 saved.getHostName(),
@@ -175,6 +223,9 @@ public class AuctionService {
 
         room.setTitle(request.title().trim());
         room.setDescription(trimToNull(request.description()));
+        if (request.category() != null && !request.category().isBlank()) {
+            room.setCategory(request.category().trim());
+        }
 
         if (request.defaultBudgetPerParticipant() != null) {
             room.setDefaultBudgetPerParticipant(normalizeAmount(request.defaultBudgetPerParticipant()));
@@ -246,6 +297,18 @@ public class AuctionService {
                 "Auction room has been closed by the host",
                 Instant.now()
         ));
+
+        participantRepository.findByRoomIdOrderByIdAsc(saved.getId()).forEach(p -> {
+            if (p.getUser() != null) {
+                notificationService.notifyUser(
+                        p.getUser(),
+                        NotificationType.AUCTION_ENDED,
+                        "Auction Ended",
+                        saved.getTitle() + " (" + saved.getRoomCode() + ") has been closed.",
+                        saved.getRoomCode()
+                );
+            }
+        });
 
         return toRoomSummary(saved);
     }
@@ -628,6 +691,16 @@ public class AuctionService {
 
     @Transactional
     public BidRecordResponse placeBid(String roomCode, PlaceBidRequest request, CustomUserDetails currentUser) {
+        return placeBidInternal(roomCode, request, currentUser, true);
+    }
+
+    @Transactional
+    public BidRecordResponse placeBidInternal(
+            String roomCode,
+            PlaceBidRequest request,
+            CustomUserDetails currentUser,
+            boolean triggerAutoBids
+    ) {
         User user = requireUser(currentUser);
         AuctionRoom room = findRoomByCode(roomCode);
         assertRoomNotCompleted(room);
@@ -685,6 +758,8 @@ public class AuctionService {
             );
         }
 
+        Participant previousLeader = item.getLeadingParticipant();
+
         // Flush immediately so JPA @Version optimistic locking rejects concurrent stale bids
         item.setCurrentBid(bidAmount);
         item.setLeadingParticipant(participant);
@@ -723,6 +798,28 @@ public class AuctionService {
                 Instant.now()
         ));
 
+        notificationService.notifyUser(
+                user,
+                NotificationType.BID_ACCEPTED,
+                "Bid Accepted",
+                "Your bid of " + bidAmount + " on " + updatedItem.getName() + " is leading!",
+                room.getRoomCode()
+        );
+        if (previousLeader != null && previousLeader.getUser() != null
+                && !previousLeader.getId().equals(participant.getId())) {
+            notificationService.notifyUser(
+                    previousLeader.getUser(),
+                    NotificationType.OUTBID,
+                    "You Were Outbid",
+                    participant.getName() + " outbid you on " + updatedItem.getName() + " at " + bidAmount,
+                    room.getRoomCode()
+            );
+        }
+
+        if (triggerAutoBids && autoBidService != null) {
+            autoBidService.processAutoBids(room.getRoomCode(), updatedItem.getId());
+        }
+
         return bidResponse;
     }
 
@@ -748,7 +845,20 @@ public class AuctionService {
         if (room.getStatus() == RoomStatus.UPCOMING) {
             room.setStatus(RoomStatus.LIVE);
             roomRepository.save(room);
+            watchlistService.notifyWatchersOnRoomStart(room);
         }
+
+        participantRepository.findByRoomIdOrderByIdAsc(room.getId()).forEach(p -> {
+            if (p.getUser() != null) {
+                notificationService.notifyUser(
+                        p.getUser(),
+                        NotificationType.NEW_ITEM_AVAILABLE,
+                        "New Live Item",
+                        saved.getName() + " is now LIVE in " + room.getTitle() + "!",
+                        room.getRoomCode()
+                );
+            }
+        });
 
         TimerSnapshot timerSnapshot = timerService.initializeReady(room.getRoomCode(), saved.getId());
         AuctionItemResponse response = toItemResponse(saved);
@@ -763,6 +873,10 @@ public class AuctionService {
                 saved.getName() + " is now LIVE for bidding (base price " + saved.getBasePrice() + ")",
                 Instant.now()
         ));
+
+        if (autoBidService != null) {
+            autoBidService.processAutoBids(room.getRoomCode(), saved.getId());
+        }
 
         return response;
     }
@@ -812,6 +926,16 @@ public class AuctionService {
                     savedItem.getName() + " SOLD to " + updatedWinner.getName() + " for " + winningAmount,
                     Instant.now()
             ));
+
+            if (updatedWinner.getUser() != null) {
+                notificationService.notifyUser(
+                        updatedWinner.getUser(),
+                        NotificationType.ITEM_WON,
+                        "Congratulations! You Won an Item",
+                        "You won " + savedItem.getName() + " for " + winningAmount + " in " + room.getTitle(),
+                        room.getRoomCode()
+                );
+            }
 
             return itemResponse;
         }
@@ -967,6 +1091,7 @@ public class AuctionService {
                 room.getRoomCode(),
                 room.getTitle(),
                 room.getDescription(),
+                room.getCategory(),
                 room.getDefaultBudgetPerParticipant(),
                 room.getHost().getId(),
                 room.getHostName(),
@@ -977,6 +1102,7 @@ public class AuctionService {
                 itemRepository.countByRoomIdAndStatus(room.getId(), ItemStatus.LIVE),
                 itemRepository.countByRoomIdAndStatus(room.getId(), ItemStatus.UPCOMING),
                 itemRepository.countByRoomIdAndStatus(room.getId(), ItemStatus.SOLD),
+                bidRecordRepository.countByRoomId(room.getId()),
                 room.getCreatedAt(),
                 room.getUpdatedAt()
         );

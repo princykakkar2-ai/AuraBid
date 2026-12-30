@@ -95,6 +95,7 @@ public class DataSeeder implements CommandLineRunner {
         CreateRoomResponse room = auctionService.createRoom(new CreateRoomRequest(
                 "IPL 2026 Mega Auction",
                 "Sample public auction room seeded on startup with 3 franchises and 5 players.",
+                "Cricket",
                 new BigDecimal("100.00"),
                 "IPL-2026",
                 false,

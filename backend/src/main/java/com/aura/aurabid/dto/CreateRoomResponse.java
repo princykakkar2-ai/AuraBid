@@ -10,6 +10,7 @@ public record CreateRoomResponse(
         String roomCode,
         String title,
         String description,
+        String category,
         BigDecimal defaultBudgetPerParticipant,
         Long hostId,
         String hostName,
