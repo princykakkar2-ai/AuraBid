@@ -12,18 +12,28 @@ const AutoBidPanel = ({ roomCode, item, myParticipant }) => {
   useEffect(() => {
     if (!item || !myParticipant) {
       setActiveCfg(null);
-      return;
+      setMaxAmount('');
+      setIncrementAmount('1.00');
+      return undefined;
     }
+    let cancelled = false;
     authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/items/${item.id}/auto-bid`)
       .then((res) => (res.status === 200 ? res.json() : null))
       .then((data) => {
+        if (cancelled) return;
         setActiveCfg(data);
         if (data) {
           setMaxAmount(String(data.maxAmount));
           setIncrementAmount(String(data.incrementAmount));
+        } else {
+          setMaxAmount('');
+          setIncrementAmount('1.00');
         }
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [roomCode, item, myParticipant, authFetch]);
 
   if (!item || !myParticipant) return null;

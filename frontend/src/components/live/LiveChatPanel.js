@@ -53,29 +53,37 @@ const LiveChatPanel = ({ roomCode, isHost }) => {
   };
 
   const reportMessage = async (id) => {
+    setError('');
     try {
-      await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/chat/${id}/report`, {
+      const res = await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/chat/${id}/report`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reason: 'Flagged by room user' })
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not report message');
+      }
       setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, reported: true } : m)));
-    } catch {
-      // Ignore transient error
+    } catch (err) {
+      setError(err.message || 'Could not report message');
     }
   };
 
   const removeMessage = async (id) => {
+    setError('');
     try {
       const res = await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/chat/${id}`, {
         method: 'DELETE'
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setMessages((prev) => prev.map((m) => (m.id === id ? updated : m)));
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not remove message');
       }
-    } catch {
-      // Ignore transient error
+      const updated = await res.json();
+      setMessages((prev) => prev.map((m) => (m.id === id ? updated : m)));
+    } catch (err) {
+      setError(err.message || 'Could not remove message');
     }
   };
 

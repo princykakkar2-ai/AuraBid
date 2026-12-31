@@ -7,12 +7,20 @@ const NotificationsPage = () => {
   const { authFetch } = useContext(UserContext);
   const [data, setData] = useState({ content: [], page: 0, totalPages: 0, totalElements: 0 });
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
 
   const load = useCallback(async (page = 0) => {
     setLoading(true);
+    setErr('');
     try {
       const res = await authFetch(`/api/notifications?page=${page}&size=20`);
-      if (res.ok) setData(await res.json());
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not load notifications');
+      }
+      setData(await res.json());
+    } catch (e) {
+      setErr(e.message || 'Could not load notifications');
     } finally {
       setLoading(false);
     }
@@ -23,22 +31,30 @@ const NotificationsPage = () => {
   }, [load]);
 
   const markRead = async (id) => {
-    const res = await authFetch(`/api/notifications/${id}/read`, { method: 'PUT' });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch(`/api/notifications/${id}/read`, { method: 'PUT' });
+      if (!res.ok) throw new Error('Could not mark notification as read');
       setData((prev) => ({
         ...prev,
         content: prev.content.map((n) => (n.id === id ? { ...n, read: true } : n))
       }));
+    } catch (e) {
+      setErr(e.message || 'Could not mark notification as read');
     }
   };
 
   const markAllRead = async () => {
-    const res = await authFetch('/api/notifications/read-all', { method: 'PUT' });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch('/api/notifications/read-all', { method: 'PUT' });
+      if (!res.ok) throw new Error('Could not mark notifications as read');
       setData((prev) => ({
         ...prev,
         content: prev.content.map((n) => ({ ...n, read: true }))
       }));
+    } catch (e) {
+      setErr(e.message || 'Could not mark notifications as read');
     }
   };
 
@@ -51,6 +67,8 @@ const NotificationsPage = () => {
         </div>
         <button type="button" className="ipl-btn-gold" onClick={markAllRead}>Mark All Read</button>
       </div>
+
+      {err && <div className="alert alert-danger py-2 small">{err}</div>}
 
       {loading ? (
         <div className="ipl-panel p-5 text-center"><div className="spinner-border text-warning" /></div>

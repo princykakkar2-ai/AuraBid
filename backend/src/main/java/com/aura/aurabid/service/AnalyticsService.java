@@ -56,10 +56,13 @@ public class AnalyticsService {
         long soldItems = items.stream().filter(i -> i.getStatus() == ItemStatus.SOLD).count();
         long unsoldItems = items.stream().filter(i -> i.getStatus() == ItemStatus.UNSOLD).count();
 
-        BigDecimal totalValue = items.stream()
-                .filter(i -> i.getStatus() == ItemStatus.SOLD && i.getSoldPrice() != null)
-                .map(AuctionItem::getSoldPrice)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalValue = BigDecimal.ZERO;
+        for (AuctionItem item : items) {
+            BigDecimal soldPrice = item.getSoldPrice();
+            if (item.getStatus() == ItemStatus.SOLD && soldPrice != null) {
+                totalValue = totalValue.add(soldPrice);
+            }
+        }
 
         BigDecimal averagePrice = soldItems > 0
                 ? totalValue.divide(BigDecimal.valueOf(soldItems), 2, RoundingMode.HALF_UP)
@@ -70,9 +73,10 @@ public class AnalyticsService {
         Map<String, Long> categoryCount = new LinkedHashMap<>();
         for (AuctionItem item : items) {
             String cat = item.getCategoryOrRole() != null ? item.getCategoryOrRole() : "Other";
-            categoryCount.merge(cat, 1L, Long::sum);
-            if (item.getStatus() == ItemStatus.SOLD && item.getSoldPrice() != null) {
-                salesByCategory.merge(cat, item.getSoldPrice(), BigDecimal::add);
+            categoryCount.put(cat, categoryCount.getOrDefault(cat, 0L) + 1L);
+            BigDecimal soldPrice = item.getSoldPrice();
+            if (item.getStatus() == ItemStatus.SOLD && soldPrice != null) {
+                salesByCategory.put(cat, salesByCategory.getOrDefault(cat, BigDecimal.ZERO).add(soldPrice));
             }
         }
 
@@ -90,13 +94,15 @@ public class AnalyticsService {
         // Auctions over time (by date)
         Map<String, Long> auctionsByDay = new TreeMap<>();
         for (AuctionRoom r : rooms) {
-            auctionsByDay.merge(DAY_FMT.format(r.getCreatedAt()), 1L, Long::sum);
+            String day = DAY_FMT.format(r.getCreatedAt());
+            auctionsByDay.put(day, auctionsByDay.getOrDefault(day, 0L) + 1L);
         }
 
         // Bidding activity over time (by date)
         Map<String, Long> bidsByDay = new TreeMap<>();
         for (BidRecord b : bids) {
-            bidsByDay.merge(DAY_FMT.format(b.getPlacedAt()), 1L, Long::sum);
+            String day = DAY_FMT.format(b.getPlacedAt());
+            bidsByDay.put(day, bidsByDay.getOrDefault(day, 0L) + 1L);
         }
 
         // Most active rooms

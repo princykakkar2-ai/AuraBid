@@ -20,7 +20,12 @@ import com.aura.aurabid.security.CustomUserDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -40,6 +45,7 @@ public class AutoBidService {
     private final AuctionItemRepository itemRepository;
     private final ParticipantRepository participantRepository;
     private final AuctionService auctionService;
+    private final PlatformTransactionManager transactionManager;
 
     @Transactional
     public AutoBidResponse configureAutoBid(
@@ -85,9 +91,20 @@ public class AutoBidService {
         config.setActive(true);
         AutoBidConfig saved = autoBidRepository.save(config);
 
-        // If item is already LIVE, immediately try to execute auto-bids safely
+        // If item is already LIVE, run auto-bids after commit so any bid conflict cannot roll back saving this rule
         if (item.getStatus() == ItemStatus.LIVE) {
-            processAutoBids(room.getRoomCode(), item.getId());
+            final String targetRoomCode = room.getRoomCode();
+            final Long targetItemId = item.getId();
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        processAutoBids(targetRoomCode, targetItemId);
+                    }
+                });
+            } else {
+                processAutoBids(targetRoomCode, targetItemId);
+            }
         }
 
         return toResponse(saved);
@@ -115,54 +132,65 @@ public class AutoBidService {
                 .map(this::toResponse);
     }
 
-    // Processes competing automatic bids up to MAX_AUTO_BID_ROUNDS with zero infinite-loop risk
+    // Processes competing automatic bids up to MAX_AUTO_BID_ROUNDS with zero infinite-loop risk.
+    // Each round runs in REQUIRES_NEW so it works cleanly inside afterCommit() hooks and never
+    // rolls back an already-accepted manual bid or auto-bid rule.
     public void processAutoBids(String roomCode, Long itemId) {
+        TransactionTemplate requiresNew = new TransactionTemplate(transactionManager);
+        requiresNew.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
         for (int round = 0; round < MAX_AUTO_BID_ROUNDS; round++) {
-            AuctionItem item = itemRepository.findById(itemId).orElse(null);
-            if (item == null || item.getStatus() != ItemStatus.LIVE) {
-                return;
-            }
-
-            List<AutoBidConfig> configs = autoBidRepository.findActiveByItemIdOrdered(itemId);
-            if (configs.isEmpty()) {
-                return;
-            }
-
-            boolean placedAny = false;
-            Long currentLeaderId = item.getLeadingParticipant() != null ? item.getLeadingParticipant().getId() : null;
-            BigDecimal currentBid = item.getCurrentBid();
-
-            for (AutoBidConfig cfg : configs) {
-                Participant p = cfg.getParticipant();
-                if (currentLeaderId != null && currentLeaderId.equals(p.getId())) {
-                    continue; // Already leading
+            Boolean placedAny = requiresNew.execute(status -> {
+                AuctionItem item = itemRepository.findById(itemId).orElse(null);
+                if (item == null || item.getStatus() != ItemStatus.LIVE) {
+                    return false;
                 }
 
-                BigDecimal nextBid = (currentBid == null)
-                        ? item.getBasePrice()
-                        : currentBid.add(cfg.getIncrementAmount());
-
-                if (nextBid.compareTo(cfg.getMaxAmount()) > 0
-                        || nextBid.compareTo(p.getRemainingBudget()) > 0) {
-                    continue; // Respect both max limit and remaining budget
+                List<AutoBidConfig> configs = autoBidRepository.findActiveByItemIdOrdered(itemId);
+                if (configs.isEmpty()) {
+                    return false;
                 }
 
-                try {
-                    CustomUserDetails autoUser = new CustomUserDetails(p.getUser());
-                    auctionService.placeBidInternal(
-                            roomCode,
-                            new PlaceBidRequest(itemId, nextBid),
-                            autoUser,
-                            false // avoid recursive auto-bid trigger inside loop
-                    );
-                    placedAny = true;
-                    break; // Re-evaluate fresh state next iteration
-                } catch (Exception ex) {
-                    log.debug("Auto-bid skipped for participant {}: {}", p.getId(), ex.getMessage());
-                }
-            }
+                Long currentLeaderId = item.getLeadingParticipant() != null ? item.getLeadingParticipant().getId() : null;
+                BigDecimal currentBid = item.getCurrentBid();
 
-            if (!placedAny) {
+                for (AutoBidConfig cfg : configs) {
+                    Participant p = cfg.getParticipant();
+                    if (p == null || p.getUser() == null) {
+                        continue;
+                    }
+                    if (currentLeaderId != null && currentLeaderId.equals(p.getId())) {
+                        continue; // Already leading
+                    }
+
+                    BigDecimal nextBid = (currentBid == null)
+                            ? item.getBasePrice()
+                            : currentBid.add(cfg.getIncrementAmount());
+
+                    if (nextBid.compareTo(cfg.getMaxAmount()) > 0
+                            || nextBid.compareTo(p.getRemainingBudget()) > 0) {
+                        continue; // Respect both max limit and remaining budget
+                    }
+
+                    try {
+                        CustomUserDetails autoUser = new CustomUserDetails(p.getUser());
+                        auctionService.placeBidInternal(
+                                roomCode,
+                                new PlaceBidRequest(itemId, nextBid),
+                                autoUser,
+                                false // avoid recursive auto-bid trigger inside loop
+                        );
+                        return true;
+                    } catch (Exception ex) {
+                        log.debug("Auto-bid skipped for participant {}: {}", p.getId(), ex.getMessage());
+                        status.setRollbackOnly();
+                        return false;
+                    }
+                }
+                return false;
+            });
+
+            if (!Boolean.TRUE.equals(placedAny)) {
                 return;
             }
         }

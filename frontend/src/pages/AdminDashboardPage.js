@@ -12,65 +12,100 @@ const AdminDashboardPage = () => {
   const [notice, setNotice] = useState('');
   const [err, setErr] = useState('');
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (signal) => {
     setErr('');
     try {
+      const opts = signal ? { signal } : undefined;
       const [uRes, rRes, cRes, lRes] = await Promise.all([
-        authFetch(`/api/admin/users/paged?search=${encodeURIComponent(userSearch)}&size=25`),
-        authFetch('/api/admin/rooms?size=25'),
-        authFetch('/api/admin/chat/reported'),
-        authFetch('/api/admin/audit-logs?size=20')
+        authFetch(`/api/admin/users/paged?search=${encodeURIComponent(userSearch)}&size=25`, opts),
+        authFetch('/api/admin/rooms?size=25', opts),
+        authFetch('/api/admin/chat/reported', opts),
+        authFetch('/api/admin/audit-logs?size=20', opts)
       ]);
       if (uRes.ok) setUsers((await uRes.json()).content || []);
       if (rRes.ok) setRooms((await rRes.json()).content || []);
       if (cRes.ok) setReported(await cRes.json());
       if (lRes.ok) setLogs((await lRes.json()).content || []);
     } catch (e) {
+      if (e && e.name === 'AbortError') return;
       setErr(e.message || 'Failed to load admin data');
     }
   }, [authFetch, userSearch]);
 
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    const controller = new AbortController();
+    const timer = setTimeout(() => loadAll(controller.signal), userSearch ? 200 : 0);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [loadAll, userSearch]);
 
   const updateRole = async (id, role) => {
-    const res = await authFetch(`/api/admin/users/${id}/role`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role })
-    });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch(`/api/admin/users/${id}/role`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role })
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not update user role');
+      }
       setNotice(`Updated user #${id} role to ${role}.`);
       loadAll();
+    } catch (e) {
+      setErr(e.message || 'Could not update user role');
     }
   };
 
   const toggleUserStatus = async (id, enabled) => {
-    const res = await authFetch(`/api/admin/users/${id}/status`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch(`/api/admin/users/${id}/status`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not update user status');
+      }
       setNotice(`User #${id} ${enabled ? 'reactivated' : 'suspended'}.`);
       loadAll();
+    } catch (e) {
+      setErr(e.message || 'Could not update user status');
     }
   };
 
   const forceClose = async (roomCode) => {
-    const res = await authFetch(`/api/admin/rooms/${encodeURIComponent(roomCode)}/close`, { method: 'POST' });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch(`/api/admin/rooms/${encodeURIComponent(roomCode)}/close`, { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not close room');
+      }
       setNotice(`Room ${roomCode} closed.`);
       loadAll();
+    } catch (e) {
+      setErr(e.message || 'Could not close room');
     }
   };
 
   const removeReported = async (roomCode, msgId) => {
-    const res = await authFetch(`/api/admin/rooms/${encodeURIComponent(roomCode)}/chat/${msgId}`, { method: 'DELETE' });
-    if (res.ok) {
+    setErr('');
+    try {
+      const res = await authFetch(`/api/admin/rooms/${encodeURIComponent(roomCode)}/chat/${msgId}`, { method: 'DELETE' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not remove chat message');
+      }
       setNotice(`Removed chat message #${msgId}.`);
       loadAll();
+    } catch (e) {
+      setErr(e.message || 'Could not remove chat message');
     }
   };
 

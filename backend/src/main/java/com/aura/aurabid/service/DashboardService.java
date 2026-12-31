@@ -52,9 +52,13 @@ public class DashboardService {
                 ))
                 .toList();
 
-        BigDecimal remainingBudget = participations.stream()
-                .map(MyParticipationResponse::remainingBudget)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal remainingBudget = BigDecimal.ZERO;
+        for (MyParticipationResponse participation : participations) {
+            BigDecimal budget = participation.remainingBudget();
+            if (budget != null) {
+                remainingBudget = remainingBudget.add(budget);
+            }
+        }
 
         long itemsWon = itemRepository.countItemsWonByUser(userId);
         BigDecimal totalSpent = itemRepository.sumSpentByUser(userId);

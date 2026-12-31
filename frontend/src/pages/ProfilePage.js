@@ -18,6 +18,7 @@ const ProfilePage = () => {
   const [notifyWon, setNotifyWon] = useState(true);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [avatarVersion, setAvatarVersion] = useState(0);
 
   const loadProfile = useCallback(async () => {
     try {
@@ -82,6 +83,7 @@ const ProfilePage = () => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Avatar upload failed');
       setMsg('Profile picture updated!');
+      setAvatarVersion((v) => v + 1);
       loadProfile();
     } catch (error) {
       setErr(error.message);
@@ -102,7 +104,7 @@ const ProfilePage = () => {
           <div className="ipl-stage-card p-4 text-center">
             {profile?.hasAvatar && (
               <img
-                src={`${profile.avatarUrl}?t=${Date.now()}`}
+                src={avatarVersion ? `${profile.avatarUrl}?v=${avatarVersion}` : profile.avatarUrl}
                 alt={user.fullName}
                 style={{ width: 92, height: 92, borderRadius: '50%', objectFit: 'cover', border: '3px solid #FFD700', marginBottom: 12 }}
               />

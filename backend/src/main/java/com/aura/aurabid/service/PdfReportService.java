@@ -62,10 +62,13 @@ public class PdfReportService {
         List<Participant> participants = participantRepository.findByRoomIdOrderByIdAsc(room.getId());
         List<BidRecord> bids = bidRecordRepository.findByRoomIdOrderByPlacedAtDescIdDesc(room.getId());
 
-        BigDecimal totalTransactionValue = items.stream()
-                .filter(i -> i.getStatus() == ItemStatus.SOLD && i.getSoldPrice() != null)
-                .map(AuctionItem::getSoldPrice)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalTransactionValue = BigDecimal.ZERO;
+        for (AuctionItem item : items) {
+            BigDecimal soldPrice = item.getSoldPrice();
+            if (item.getStatus() == ItemStatus.SOLD && soldPrice != null) {
+                totalTransactionValue = totalTransactionValue.add(soldPrice);
+            }
+        }
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Document doc = new Document(PageSize.A4, 36, 36, 40, 40);

@@ -228,12 +228,14 @@ const LiveAuctionRoom = () => {
   useEffect(() => {
     if (!isAuthenticated || !roomCode) {
       setIsWatched(false);
-      return;
+      return undefined;
     }
-    authFetch('/api/watchlist')
+    const controller = new AbortController();
+    authFetch('/api/watchlist', { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : []))
       .then((list) => setIsWatched(Array.isArray(list) && list.some((w) => w.roomCode === roomCode)))
       .catch(() => {});
+    return () => controller.abort();
   }, [isAuthenticated, roomCode, authFetch]);
 
   const toggleWatchlist = async () => {
@@ -241,29 +243,41 @@ const LiveAuctionRoom = () => {
       showNotice('warning', 'Sign in to add rooms to your watchlist.');
       return;
     }
-    const res = await authFetch(`/api/watchlist/${encodeURIComponent(roomCode)}`, {
-      method: isWatched ? 'DELETE' : 'POST'
-    });
-    if (res.ok) {
+    try {
+      const res = await authFetch(`/api/watchlist/${encodeURIComponent(roomCode)}`, {
+        method: isWatched ? 'DELETE' : 'POST'
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Could not update watchlist');
+      }
       setIsWatched((v) => !v);
       showNotice('success', isWatched ? 'Removed from watchlist.' : 'Added to your watchlist!');
+    } catch (err) {
+      showNotice('danger', err.message || 'Could not update watchlist');
     }
   };
 
   const downloadPdfReport = async () => {
-    const res = await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/report/pdf`);
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      showNotice('danger', body.message || 'Could not generate PDF report');
-      return;
+    try {
+      const res = await authFetch(`/api/auctions/${encodeURIComponent(roomCode)}/report/pdf`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        showNotice('danger', body.message || 'Could not generate PDF report');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aurabid-report-${roomCode}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      showNotice('danger', err.message || 'Could not generate PDF report');
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aurabid-report-${roomCode}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const callHostEndpoint = async (path, method = 'POST', bodyObj = null, okMsg = '') => {

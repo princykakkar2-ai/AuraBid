@@ -42,13 +42,15 @@ import com.aura.aurabid.security.TokenHashUtil;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -76,10 +78,7 @@ public class AuctionService {
     private final NotificationService notificationService;
     private final WatchlistService watchlistService;
     private final SimpMessagingTemplate messagingTemplate;
-
-    @org.springframework.beans.factory.annotation.Autowired
-    @Lazy
-    private AutoBidService autoBidService;
+    private final ObjectProvider<AutoBidService> autoBidServiceProvider;
 
     @PostConstruct
     void initTimerCallback() {
@@ -353,11 +352,14 @@ public class AuctionService {
 
         boolean isCurrentUserHost = currentUser != null
                 && (currentUser.getRole() == Role.ADMIN || room.getHost().getId().equals(currentUser.getId()));
-        Long currentUserParticipantId = (currentUser != null)
-                ? participantRepository.findByRoomIdAndUserId(room.getId(), currentUser.getId())
-                        .map(Participant::getId)
-                        .orElse(null)
-                : null;
+        Long currentUserParticipantId = null;
+        if (currentUser != null) {
+            Optional<Participant> currentParticipant = participantRepository
+                    .findByRoomIdAndUserId(room.getId(), currentUser.getId());
+            if (currentParticipant.isPresent()) {
+                currentUserParticipantId = currentParticipant.get().getId();
+            }
+        }
 
         return new RoomStateResponse(
                 room.getId(),
@@ -816,8 +818,8 @@ public class AuctionService {
             );
         }
 
-        if (triggerAutoBids && autoBidService != null) {
-            autoBidService.processAutoBids(room.getRoomCode(), updatedItem.getId());
+        if (triggerAutoBids) {
+            scheduleAutoBidsAfterCommit(room.getRoomCode(), updatedItem.getId());
         }
 
         return bidResponse;
@@ -874,11 +876,26 @@ public class AuctionService {
                 Instant.now()
         ));
 
-        if (autoBidService != null) {
-            autoBidService.processAutoBids(room.getRoomCode(), saved.getId());
-        }
+        scheduleAutoBidsAfterCommit(room.getRoomCode(), saved.getId());
 
         return response;
+    }
+
+    private void scheduleAutoBidsAfterCommit(String roomCode, Long itemId) {
+        AutoBidService service = autoBidServiceProvider.getIfAvailable();
+        if (service == null) {
+            return;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    service.processAutoBids(roomCode, itemId);
+                }
+            });
+        } else {
+            service.processAutoBids(roomCode, itemId);
+        }
     }
 
     private AuctionItemResponse finalizeItemSafely(AuctionRoom room, AuctionItem liveItem) {
